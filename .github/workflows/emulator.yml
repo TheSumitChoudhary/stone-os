@@ -4,7 +4,11 @@ permissions:
   contents: read
 jobs:
   emulator:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,3 +23,8 @@ jobs:
           python3 tools/test_guest.py --promote 'Welcome to Stone OS' --generation 1 \
             --signing-key work/keys/dev.secret --out work/motd-1.stone
           target/release/stone-release stage work/motd-1.stone work/components.img
+      - name: Apply the signed release in the development kernel and cold boot
+        run: |
+          guest=target/aarch64-unknown-none/release
+          python3 tools/guest_console.py "$guest/stone-kernel" "$guest/stone-init" \
+            work/components.img 1 'Welcome to Stone OS'

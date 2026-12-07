@@ -4,13 +4,29 @@ use std::{
     env,
     error::Error,
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{self, ErrorKind, Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 use stone_component::{decode, encode, DISK_MAGIC, SIGNED_END};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+fn read_record<const N: usize>(path: &Path) -> io::Result<[u8; N]> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.len() != N as u64 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("expected a regular {N}-byte file"),
+        ));
+    }
+    let mut bytes = [0; N];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
 fn new_file(path: &Path, private: bool, bytes: &[u8]) -> Result<()> {
     let mut f = OpenOptions::new()
         .write(true)
@@ -21,25 +37,47 @@ fn new_file(path: &Path, private: bool, bytes: &[u8]) -> Result<()> {
     f.sync_all()?;
     Ok(())
 }
+fn keygen(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let directory = File::open(dir)?;
+    directory.lock()?;
+    let public = dir.join("dev.pub");
+    match public.symlink_metadata() {
+        Ok(_) => return Err("development public key already exists".into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let secret = dir.join("dev.secret");
+    // If key generation stopped after saving the seed, restore the matching public key.
+    let seed: [u8; 32] = match read_record(&secret) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let mut seed = [0; 32];
+            File::open("/dev/urandom")?.read_exact(&mut seed)?;
+            new_file(&secret, true, &seed)?;
+            seed
+        }
+        Err(e) => return Err(e.into()),
+    };
+    new_file(
+        &public,
+        false,
+        SigningKey::from_bytes(&seed).verifying_key().as_bytes(),
+    )?;
+    directory.sync_all()?;
+    Ok(())
+}
 fn run() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
-        [cmd, dir] if cmd == "keygen" => {
-            let dir = Path::new(dir);
-            fs::create_dir_all(dir)?;
-            let mut seed = [0u8;32];
-            File::open("/dev/urandom")?.read_exact(&mut seed)?;
-            let signing = SigningKey::from_bytes(&seed);
-            new_file(&dir.join("dev.secret"), true, &seed)?;
-            new_file(&dir.join("dev.pub"), false, signing.verifying_key().as_bytes())?;
-        }
+        [cmd, dir] if cmd == "keygen" => keygen(Path::new(dir))?,
         [cmd, file] if cmd == "disk" => {
             let mut disk = [0;4096];
             disk[..16].copy_from_slice(DISK_MAGIC);
             new_file(Path::new(file), false, &disk)?;
         }
         [cmd, key, version, text, out] if cmd == "pack" => {
-            let bytes: [u8;32] = fs::read(key)?.try_into().map_err(|_| "invalid signing key length")?;
+            let bytes = read_record(Path::new(key))?;
             let signing = SigningKey::from_bytes(&bytes);
             let version = version.parse()?;
             let mut record = encode(version, text.as_bytes()).ok_or("component format or content rejected")?;
@@ -51,13 +89,15 @@ fn run() -> Result<()> {
             new_file(Path::new(out), false, &record)?;
         }
         [cmd, package, disk] if cmd == "stage" => {
-            let record = fs::read(package)?;
-            if record.len() != 512 { return Err("expected one component record".into()); }
+            let record = read_record::<512>(Path::new(package))?;
             let mut f = OpenOptions::new().read(true).write(true).open(disk)?;
             let info = f.metadata()?;
+            if !info.is_file() || info.len() != 4096 {
+                return Err("expected a Stone OS QEMU component disk file".into());
+            }
             let mut magic = [0;16];
             f.read_exact(&mut magic)?;
-            if !info.is_file() || info.len() != 4096 || &magic != DISK_MAGIC {
+            if &magic != DISK_MAGIC {
                 return Err("expected a Stone OS QEMU component disk file".into());
             }
             f.seek(SeekFrom::Start(512))?;

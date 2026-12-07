@@ -1,58 +1,247 @@
-"""Exercise the real guest and its persistent update slots on isolated, disposable QEMU disks."""
+"""Test the Stone OS release tool and guest. Optionally qualify a new message before signing it."""
 import argparse
+from copy import copy
 import os
 from pathlib import Path
-import selectors
 import shutil
 import subprocess
 import tempfile
-import time
+import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+from guest_console import ROOT, boot, verify_update
+from test_publisher import PUBLISHER, PublisherTests
+
 TARGET = "aarch64-unknown-none"
-PUBLISHER = ROOT / "target/release/stone-release"
-QA_TARGET = ROOT / "target" / "guest-qa"
-GUEST = QA_TARGET / TARGET / "release"
+DEFAULT = "active motd [0]: Stone OS development"
+INSTALL = "updates: installed signed motd generation "
+OLD = "updates: generation already active or older"
+REJECT = "updates: rejected invalid package"
 
 
 def run(*args, env=None):
     subprocess.run(args, cwd=ROOT, env=env, check=True)
 
 
-def boot(disk, expected, commands=b"update\nshutdown\n", init=None):
-    args = [ROOT / "tools/run-guest", GUEST / "stone-kernel", init or GUEST / "stone-init", disk]
-    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
-    output = bytearray()
-    deadline = time.monotonic() + 18
-    try:
-        with selectors.DefaultSelector() as poll:
-            poll.register(proc.stdout, selectors.EVENT_READ)
-            while time.monotonic() < deadline:
-                if not poll.select(max(0, deadline - time.monotonic())):
-                    break
-                chunk = os.read(proc.stdout.fileno(), 8192)
-                if not chunk:
-                    break
-                output.extend(chunk)
-                if commands and b"stone> " in output:
-                    proc.stdin.write(commands)
-                    proc.stdin.flush()
-                    commands = b""
-        transcript = output.decode(errors="replace").replace("\r", "")
-        if proc.wait(timeout=2) != 0 or any(line not in transcript for line in expected) or "PANIC" in transcript:
-            raise RuntimeError(transcript)
-        if "FAULT " in transcript and not any("FAULT " in line for line in expected):
-            raise RuntimeError(transcript)
-        return transcript
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+class Guest:
+    def __init__(self, work):
+        self.keys = work / "keys"
+        self.other = work / "untrusted"
+        for folder in [self.keys, self.other]:
+            run(PUBLISHER, "keygen", folder)
+        # Concurrent test runs have independent signing identities and guest artifacts.
+        target = work / "target"
+        build = ["cargo", "build", "--release", "--locked", "--target", TARGET, "--target-dir", target]
+        env = {**os.environ, "STONE_VERIFY_KEY": str(self.keys / "dev.pub")}
+        run(*build, "-p", "stone-kernel", "-p", "stone-init", env=env)
+        self.kernel = target / TARGET / "release/stone-kernel"
+        built_init = target / TARGET / "release/stone-init"
+        self.init = work / "init.elf"
+        shutil.copyfile(built_init, self.init)
+        run(*build, "-p", "stone-init", "--features", "isolation-test", env=env)
+        self.probe = built_init
+
+    def boot(self, disk, commands=b"shutdown\n", **kwargs):
+        return boot(self.kernel, self.init, disk, commands, **kwargs)
+
+    def stage(self, disk, generation, text, keys=None):
+        path = disk.parent / f"{generation}.candidate"
+        path.unlink(missing_ok=True)
+        run(PUBLISHER, "pack", (keys or self.keys) / "dev.secret", str(generation), text, path)
+        run(PUBLISHER, "stage", path, disk)
+        return path.read_bytes()
+
+
+def sector(data, index, value):
+    assert len(value) == 512
+    offset = 512 * index
+    return data[:offset] + value + data[offset + 512:]
+
+
+class GuestTests(unittest.TestCase):
+    guest: Guest
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="stone-disk-")
+        self.addCleanup(tmp.cleanup)
+        self.disk = Path(tmp.name) / "components.img"
+        run(PUBLISHER, "disk", self.disk)
+        self.blank = self.disk.read_bytes()
+
+    def shell(self, commands=b"shutdown\n", **kwargs):
+        return self.guest.boot(self.disk, commands, **kwargs)
+
+    def install(self, version, text):
+        record = self.guest.stage(self.disk, version, text)
+        lines = self.shell(b"update\nshutdown\n")
+        self.assertIn(INSTALL + str(version), lines)
+        self.assertIn(f"active motd [{version}]: {text}", lines)
+        return record
+
+    def test_native_boot_and_empty_update(self):
+        lines = self.shell(b"status\nupdate\nshutdown\n")
+        self.assertEqual(lines.count(DEFAULT), 3)
+        self.assertEqual(self.disk.read_bytes(), self.blank)
+
+    def test_staging_and_status_do_not_activate(self):
+        self.guest.stage(self.disk, 1, "pending")
+        before = self.disk.read_bytes()
+        lines = self.shell(b"status\nshutdown\n")
+        self.assertEqual(lines.count(DEFAULT), 2)
+        self.assertEqual(before, self.disk.read_bytes())
+
+    def test_signed_update_duplicate_and_reboot(self):
+        self.install(1, "First")
+        self.disk.write_bytes(sector(self.disk.read_bytes(), 1, bytes(512)))
+        self.assertIn("active motd [1]: First", self.shell())
+        self.guest.stage(self.disk, 1, "Different payload same generation")
+        before = self.disk.read_bytes()
+        lines = self.shell(b"update\nupdate\nshutdown\n")
+        self.assertEqual(lines.count(OLD), 2)
+        self.assertEqual(lines.count("active motd [1]: First"), 3)
+        self.assertEqual(self.disk.read_bytes(), before)
+
+    def test_invalid_candidates_preserve_installed_bytes(self):
+        self.install(2, "Good")
+        self.guest.stage(self.disk, 1, "Old")
+        older = self.disk.read_bytes()
+        self.guest.stage(self.disk, 3, "Other signer", self.guest.other)
+        other = self.disk.read_bytes()
+        original = self.guest.stage(self.disk, 3, "New")
+        before = self.disk.read_bytes()
+        cases = [("older", older, OLD), ("untrusted", other, REJECT)]
+        for byte in [0, 32, 40, 42, 447, 448, 511]:
+            changed = bytearray(original)
+            changed[byte] ^= 1
+            cases.append((f"changed byte {byte}", sector(before, 1, changed), REJECT))
+        for label, snapshot, message in cases:
+            with self.subTest(case=label):
+                self.disk.write_bytes(snapshot)
+                lines = self.shell(b"update\nshutdown\n")
+                self.assertIn(message, lines)
+                self.assertEqual(lines.count("active motd [2]: Good"), 2)
+                self.assertEqual(self.disk.read_bytes(), snapshot)
+
+    def test_rolling_updates_alternate_slots_and_touch_no_other_sectors(self):
+        for version in range(1, 17):
+            text = f"Release {version}"
+            record = self.guest.stage(self.disk, version, text)
+            before = self.disk.read_bytes()
+            lines = self.shell(b"update\nshutdown\n")
+            self.assertIn(INSTALL + str(version), lines)
+            self.assertEqual(self.disk.read_bytes(), sector(before, 2 + (version - 1) % 2, record))
+        self.assertIn("active motd [16]: Release 16", self.shell())
+
+    def test_torn_inactive_slot_recovers_and_retries(self):
+        first = self.install(1, "First")
+        self.install(2, "Second")
+        new = self.guest.stage(self.disk, 3, "Third")
+        before = self.disk.read_bytes()
+        for cut in [0, 1, 32, 33, 42, 43, 159, 447, 448, 449, 480, 511, 512]:
+            with self.subTest(bytes_written=cut):
+                torn = new[:cut] + first[cut:]
+                snapshot = sector(before, 2, torn)
+                self.disk.write_bytes(snapshot)
+                expected = "active motd [3]: Third" if torn == new else "active motd [2]: Second"
+                self.assertIn(expected, self.shell())
+                self.assertEqual(self.disk.read_bytes(), snapshot)
+                self.assertIn("active motd [3]: Third", self.shell(b"update\nshutdown\n"))
+                self.assertEqual(self.disk.read_bytes(), sector(before, 2, new))
+
+    def test_damaged_active_and_both_damaged_then_repair(self):
+        self.install(1, "First")
+        self.install(2, "Second")
+        broken = bytes([0xff]) * 512
+        one_good = sector(self.disk.read_bytes(), 3, broken)
+        self.disk.write_bytes(one_good)
+        self.assertIn("active motd [1]: First", self.shell())
+        self.disk.write_bytes(sector(one_good, 2, broken))
+        self.assertIn(DEFAULT, self.shell())
+        self.install(3, "Recovered")
+        self.assertIn("active motd [3]: Recovered", self.shell())
+
+    def test_power_cut_after_install_survives_a_cold_boot(self):
+        self.guest.stage(self.disk, 1, "Durable")
+        self.shell(b"update\n", kill_after=b"active motd [1]: Durable\nstone> ")
+        self.assertIn("active motd [1]: Durable", self.shell())
+
+    def test_read_only_disk_reports_write_failure_then_retries(self):
+        self.install(1, "Old")
+        self.guest.stage(self.disk, 2, "New")
+        before = self.disk.read_bytes()
+        lines = self.shell(b"update\nstatus\nshutdown\n", readonly=True)
+        self.assertIn("updates: component write", lines)
+        self.assertNotIn(INSTALL + "2", lines)
+        self.assertEqual(lines.count("active motd [1]: Old"), 2)
+        self.assertEqual(self.disk.read_bytes(), before)
+        self.assertIn("active motd [2]: New", self.shell(b"update\nshutdown\n"))
+
+    def test_foreign_disk_header_is_never_written(self):
+        self.guest.stage(self.disk, 1, "pending")
+        before = bytes(16) + self.disk.read_bytes()[16:]
+        self.disk.write_bytes(before)
+        lines = self.shell(b"status\nupdate\nshutdown\n")
+        self.assertEqual(lines.count("updates: unrecognized component disk"), 3)
+        self.assertIn("init: component storage unavailable", lines)
+        self.assertEqual(self.disk.read_bytes(), before)
+
+    def test_max_generation_and_full_length_log_like_payload(self):
+        msg = ("PANIC FAULT valid release message " * 6)[:160]
+        self.install(2**64 - 1, msg)
+        self.guest.stage(self.disk, 1, "Older")
+        before = self.disk.read_bytes()
+        lines = self.shell(b"update\nshutdown\n")
+        self.assertIn(OLD, lines)
+        self.assertEqual(lines.count(f"active motd [{2**64 - 1}]: {msg}"), 2)
+        self.assertEqual(self.disk.read_bytes(), before)
+
+    def test_shell_handles_empty_unknown_overlong_and_edited_commands(self):
+        lines = self.shell(b"\nunknown\n" + b"x"*80 + b"\nstatux\x7fs\rshutdown\n")
+        self.assertEqual(lines.count("Unknown command"), 2)
+        self.assertEqual(lines.count(DEFAULT), 2)
+        self.assertEqual(self.disk.read_bytes(), self.blank)
+
+    def test_user_mode_isolation(self):
+        boot(self.guest.kernel, self.guest.probe, self.disk, b"",
+             fault="FAULT ec=0x24 status=0xe addr=0x40080000")
+
+    def test_disk_and_init_paths_with_spaces_and_commas(self):
+        disk = self.disk.with_name("Razr, Fold.img")
+        self.disk.rename(disk)
+        init = disk.with_suffix(".elf")
+        shutil.copyfile(self.guest.init, init)
+        self.assertIn(DEFAULT, boot(self.guest.kernel, init, disk))
+
+    def test_promotion_signs_the_tested_contents_with_the_requested_key(self):
+        work = self.disk.parent
+        output = work / "qualified"
+        key = self.guest.other / "dev.secret"
+        qualify(self.guest, work, 7, "Qualified", key, output)
+        reference = work / "reference"
+        run(PUBLISHER, "pack", key, "7", "Qualified", reference)
+        self.assertEqual(output.read_bytes(), reference.read_bytes())
+
+    def test_failed_guest_qualification_leaves_no_release_package(self):
+        # Use a signing identity the test kernel does not accept.
+        guest = copy(self.guest)
+        guest.keys = guest.other
+        work = self.disk.parent
+        output = work / "qualified"
+        with self.assertRaisesRegex(AssertionError, "Update did not activate"):
+            qualify(guest, work, 7, "Candidate", self.guest.keys / "dev.secret", output)
+        self.assertFalse(output.exists())
+
+
+def qualify(guest, work, generation, message, signing_key, out):
+    disk = work / "candidate.img"
+    run(PUBLISHER, "disk", disk)
+    guest.stage(disk, generation, message)
+    verify_update(guest.kernel, guest.init, disk, generation, message)
+    run(PUBLISHER, "pack", signing_key.resolve(), str(generation), message, out.resolve())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--promote", metavar="MESSAGE", help="qualify this printable message before signing it")
+    parser.add_argument("--promote", metavar="MESSAGE")
     parser.add_argument("--generation", type=int)
     parser.add_argument("--signing-key", type=Path)
     parser.add_argument("--out", type=Path)
@@ -60,87 +249,18 @@ def main():
     options = [args.promote, args.generation, args.signing_key, args.out]
     if any(x is not None for x in options) and not all(x is not None for x in options):
         parser.error("promotion requires --promote, --generation, --signing-key and --out")
+    run("cargo", "test", "--release", "--locked", "-p", "stone-component", "--test", "records")
     run("cargo", "build", "--release", "--locked", "-p", "stone-release")
-    with tempfile.TemporaryDirectory() as name:
+    with tempfile.TemporaryDirectory(prefix="stone-qa-") as name:
         work = Path(name)
-        keys, other, disk = work / "keys", work / "untrusted", work / "components.img"
-        run(PUBLISHER, "keygen", keys)
-        run(PUBLISHER, "keygen", other)
-        run(PUBLISHER, "disk", disk)
-        env = {**os.environ, "STONE_VERIFY_KEY": str(keys / "dev.pub")}
-        build = ["cargo", "build", "--release", "--locked", "--target", TARGET, "--target-dir", QA_TARGET]
-        run(*build, "-p", "stone-kernel", "-p", "stone-init", env=env)
-
-        def package(n, text, signing=keys):
-            dest = work / (text.replace(" ", "-") + ".component")
-            run(PUBLISHER, "pack", signing / "dev.secret", str(n), text, dest)
-            return dest
-
-        def stage(record):
-            run(PUBLISHER, "stage", record, disk)
-
-        def expect(label, *lines, commands=b"update\nshutdown\n", init=None):
-            transcript = boot(disk, ["Stone OS | AArch64 QEMU virt | Rust kernel EL1",
-                                     "kernel: first syscall from EL0", *lines], commands, init)
-            print("PASS", label, flush=True)
-            return transcript
-
-        expect("native EL1 kernel and separate EL0 init", "active motd [0]")
-        first = package(1, "First tested message")
-        stage(first)
-        before_apply = expect("status leaves a staged candidate pending", "active motd [0]",
-                              commands=b"status\nshutdown\n")
-        if "installed signed" in before_apply or "active motd [1]" in before_apply:
-            raise RuntimeError(before_apply)
-        transcript = expect("signed component installed in guest", "installed signed motd generation 1",
-                            "active motd [1]: First tested message", "generation already active or older",
-                            commands=b"update\nstatus\nupdate\nshutdown\n")
-        print(transcript.strip())
-        stage(package(2, "Second tested message"))
-        expect("second signed generation promoted", "installed signed motd generation 2", "active motd [2]")
-        empty = work / "empty.component"
-        empty.write_bytes(bytes(512))
-        stage(empty)
-        expect("active generation survives a reboot without a staged package", "active motd [2]: Second tested message")
-        good_slots = disk.read_bytes()[1024:2048]
-
-        bad = package(3, "Tamper test")
-        record = bytearray(bad.read_bytes())
-        record[42] ^= 1
-        bad.write_bytes(record)
-        stage(bad)
-        expect("tampered content rejected", "rejected invalid package", "active motd [2]")
-        stage(package(3, "Wrong signing key", other))
-        expect("untrusted signing key rejected", "rejected invalid package", "active motd [2]")
-        stage(first)
-        expect("old signed generation rejected", "generation already active or older", "active motd [2]")
-        if disk.read_bytes()[1024:2048] != good_slots:
-            raise RuntimeError("A rejected candidate modified an installed slot")
-
-        # Simulate a torn write into the newest slot. The other signed generation remains valid.
-        stage(empty)
-        with disk.open("r+b") as f:
-            f.seek(3 * 512 + 42)
-            f.write(b"!")
-        expect("damaged newest slot falls back to previous signed generation", "active motd [1]: First tested message")
-        run(*build, "-p", "stone-init", "--features", "isolation-test", env=env)
-        probe = work / "isolation-init.elf"
-        shutil.copy2(GUEST / "stone-init", probe)
-        run(*build, "-p", "stone-init", env=env)
-        expect("EL0 cannot read a kernel page", "FAULT ec=0x24 status=0xe addr=0x40080000", commands=b"", init=probe)
+        GuestTests.guest = Guest(work)
+        suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+                                   for cls in (PublisherTests, GuestTests))
+        if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+            raise SystemExit(1)
         if args.promote is not None:
-            candidate = work / "candidate.component"
-            candidate_disk = work / "candidate.img"
-            run(PUBLISHER, "disk", candidate_disk)
-            run(PUBLISHER, "pack", keys / "dev.secret", str(args.generation), args.promote, candidate)
-            run(PUBLISHER, "stage", candidate, candidate_disk)
-            active = f"active motd [{args.generation}]: {args.promote}"
-            boot(candidate_disk, [f"installed signed motd generation {args.generation}", active])
-            run(PUBLISHER, "stage", empty, candidate_disk)
-            boot(candidate_disk, [active])
-            # The destination signing key is only used after the same generation and content boot twice.
-            run(PUBLISHER, "pack", args.signing_key.resolve(), str(args.generation), args.promote, args.out.resolve())
-            print("PASS candidate installed and survived reboot; signed the qualified development package")
+            qualify(GuestTests.guest, work, args.generation, args.promote, args.signing_key, args.out)
+            print("PASS qualified development package", flush=True)
 
 
 if __name__ == "__main__":
