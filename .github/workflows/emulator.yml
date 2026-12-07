@@ -1,0 +1,21 @@
+name: AArch64 guest checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install AArch64 emulator
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-system-arm
+      - name: Build the guest and qualify a development update
+        run: |
+          cargo fmt --all -- --check
+          make build
+          python3 tools/test_guest.py --promote 'Welcome to Stone OS' --generation 1 \
+            --signing-key work/keys/dev.secret --out work/motd-1.stone
+          target/release/stone-release stage work/motd-1.stone work/components.img

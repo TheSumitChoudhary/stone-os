@@ -1,0 +1,4 @@
+target/
+work/
+*.secret
+__pycache__/

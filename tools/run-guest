@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 3 ]; then
+    echo "Usage: run-guest KERNEL.elf INIT.elf COMPONENT-DISK" >&2
+    exit 2
+fi
+# The disk must be an explicit regular file, never a host block device.
+test -f "$3" && test "$(wc -c < "$3")" -eq 4096 || { echo "Expected an eight-sector demo disk file" >&2; exit 2; }
+exec qemu-system-aarch64 -nodefaults -display none -monitor none -serial stdio \
+    -machine virt,virtualization=off,secure=off -cpu cortex-a57 -smp 1 -m 128M \
+    -kernel "$1" -device "loader,file=$2" -drive "if=none,id=store,format=raw,file=$3" \
+    -device virtio-blk-device,drive=store
