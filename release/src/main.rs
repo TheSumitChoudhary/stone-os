@@ -1,5 +1,5 @@
 //! Host development publisher. Signing keys are generated locally and never embedded in guest binaries.
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use std::{
     env,
     error::Error,
@@ -8,6 +8,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
+use stone_component::feed;
 use stone_component::{decode, encode, DISK_MAGIC, SIGNED_END};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -88,6 +89,26 @@ fn run() -> Result<()> {
             }
             new_file(Path::new(out), false, &record)?;
         }
+        [cmd, key, package, out] if cmd == "release-note" => {
+            let signer = SigningKey::from_bytes(&read_record(Path::new(key))?);
+            let raw = read_record(Path::new(package))?;
+            let desc = feed::describe(&raw,&signer.verifying_key()).ok_or("invalid release package")?;
+            let mut note = [0;feed::RELEASE_NOTE];
+            note[..feed::DESCRIPTION].copy_from_slice(&desc);
+            note[feed::DESCRIPTION..].copy_from_slice(&signer.sign(&desc).to_bytes());
+            new_file(Path::new(out),false,&note)?;
+        }
+        [cmd, key, pubkey, package, note, out] if cmd == "sign-qualification" => {
+            let qa = SigningKey::from_bytes(&read_record(Path::new(key))?);
+            let release = VerifyingKey::from_bytes(&read_record(Path::new(pubkey))?).map_err(|_|"invalid release public key")?;
+            let raw = read_record(Path::new(package))?;
+            let note = read_record::<{feed::RELEASE_NOTE}>(Path::new(note))?;
+            let mut manifest = [0;feed::MANIFEST];
+            manifest[..feed::RELEASE_NOTE].copy_from_slice(&note);
+            manifest[feed::RELEASE_NOTE..].copy_from_slice(&qa.sign(&note).to_bytes());
+            let sector = feed::join(&raw,&manifest,&release,&qa.verifying_key()).ok_or("invalid qualification inputs")?;
+            new_file(Path::new(out),false,&sector)?;
+        }
         [cmd, package, disk] if cmd == "stage" => {
             let record = read_record::<512>(Path::new(package))?;
             let mut f = OpenOptions::new().read(true).write(true).open(disk)?;
@@ -104,7 +125,7 @@ fn run() -> Result<()> {
             f.write_all(&record)?;
             f.sync_all()?;
         }
-        _ => return Err("usage: stone-release keygen DIR | disk FILE | pack KEY GENERATION MESSAGE OUT | stage PACKAGE DISK".into()),
+        _ => return Err("usage: stone-release keygen DIR | disk FILE | pack KEY GENERATION MESSAGE OUT | release-note KEY RAW OUT | sign-qualification TEST_KEY RELEASE_PUB RAW NOTE OUT | stage PACKAGE DISK".into()),
     }
     Ok(())
 }

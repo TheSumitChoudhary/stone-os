@@ -1,6 +1,5 @@
 """Test the Stone OS release tool and guest. Optionally qualify a new message before signing it."""
 import argparse
-from copy import copy
 import os
 from pathlib import Path
 import shutil
@@ -8,7 +7,9 @@ import subprocess
 import tempfile
 import unittest
 
-from guest_console import ROOT, boot, verify_update
+from guest_console import ROOT, boot
+from test_network import OnlineTests
+from update_feed import network_trial, publish, split_bundle
 from test_publisher import PUBLISHER, PublisherTests
 
 TARGET = "aarch64-unknown-none"
@@ -23,15 +24,17 @@ def run(*args, env=None):
 
 
 class Guest:
-    def __init__(self, work):
+    def __init__(self, work, release_public=None):
         self.keys = work / "keys"
         self.other = work / "untrusted"
-        for folder in [self.keys, self.other]:
+        self.qa = work / "test-identity"
+        for folder in [self.keys, self.other, self.qa]:
             run(PUBLISHER, "keygen", folder)
         # Concurrent test runs have independent signing identities and guest artifacts.
         target = work / "target"
         build = ["cargo", "build", "--release", "--locked", "--target", TARGET, "--target-dir", target]
-        env = {**os.environ, "STONE_VERIFY_KEY": str(self.keys / "dev.pub")}
+        env = {**os.environ, "STONE_VERIFY_KEY": str(release_public or self.keys / "dev.pub"),
+               "STONE_TEST_KEY": str(self.qa / "dev.pub")}
         run(*build, "-p", "stone-kernel", "-p", "stone-init", env=env)
         self.kernel = target / TARGET / "release/stone-kernel"
         built_init = target / TARGET / "release/stone-init"
@@ -44,11 +47,14 @@ class Guest:
         return boot(self.kernel, self.init, disk, commands, **kwargs)
 
     def stage(self, disk, generation, text, keys=None):
-        path = disk.parent / f"{generation}.candidate"
-        path.unlink(missing_ok=True)
-        run(PUBLISHER, "pack", (keys or self.keys) / "dev.secret", str(generation), text, path)
-        run(PUBLISHER, "stage", path, disk)
-        return path.read_bytes()
+        with tempfile.TemporaryDirectory(dir=disk.parent) as name:
+            work = Path(name)
+            key = (keys or self.keys) / "dev.secret"
+            raw, note = prepare(work, key, generation, text)
+            package = sign_test_result(work / "qualified", self.qa / "dev.secret", key.with_name("dev.pub"), raw, note)
+            run(PUBLISHER, "stage", package, disk)
+            return package.read_bytes()
+
 
 
 def sector(data, index, value):
@@ -72,13 +78,13 @@ class GuestTests(unittest.TestCase):
 
     def install(self, version, text):
         record = self.guest.stage(self.disk, version, text)
-        lines = self.shell(b"update\nshutdown\n")
+        lines = self.shell(b"update staged\nshutdown\n")
         self.assertIn(INSTALL + str(version), lines)
         self.assertIn(f"active motd [{version}]: {text}", lines)
         return record
 
     def test_native_boot_and_empty_update(self):
-        lines = self.shell(b"status\nupdate\nshutdown\n")
+        lines = self.shell(b"status\nupdate staged\nshutdown\n")
         self.assertEqual(lines.count(DEFAULT), 3)
         self.assertEqual(self.disk.read_bytes(), self.blank)
 
@@ -95,7 +101,7 @@ class GuestTests(unittest.TestCase):
         self.assertIn("active motd [1]: First", self.shell())
         self.guest.stage(self.disk, 1, "Different payload same generation")
         before = self.disk.read_bytes()
-        lines = self.shell(b"update\nupdate\nshutdown\n")
+        lines = self.shell(b"update staged\nupdate staged\nshutdown\n")
         self.assertEqual(lines.count(OLD), 2)
         self.assertEqual(lines.count("active motd [1]: First"), 3)
         self.assertEqual(self.disk.read_bytes(), before)
@@ -116,7 +122,7 @@ class GuestTests(unittest.TestCase):
         for label, snapshot, message in cases:
             with self.subTest(case=label):
                 self.disk.write_bytes(snapshot)
-                lines = self.shell(b"update\nshutdown\n")
+                lines = self.shell(b"update staged\nshutdown\n")
                 self.assertIn(message, lines)
                 self.assertEqual(lines.count("active motd [2]: Good"), 2)
                 self.assertEqual(self.disk.read_bytes(), snapshot)
@@ -126,7 +132,7 @@ class GuestTests(unittest.TestCase):
             text = f"Release {version}"
             record = self.guest.stage(self.disk, version, text)
             before = self.disk.read_bytes()
-            lines = self.shell(b"update\nshutdown\n")
+            lines = self.shell(b"update staged\nshutdown\n")
             self.assertIn(INSTALL + str(version), lines)
             self.assertEqual(self.disk.read_bytes(), sector(before, 2 + (version - 1) % 2, record))
         self.assertIn("active motd [16]: Release 16", self.shell())
@@ -144,7 +150,7 @@ class GuestTests(unittest.TestCase):
                 expected = "active motd [3]: Third" if torn == new else "active motd [2]: Second"
                 self.assertIn(expected, self.shell())
                 self.assertEqual(self.disk.read_bytes(), snapshot)
-                self.assertIn("active motd [3]: Third", self.shell(b"update\nshutdown\n"))
+                self.assertIn("active motd [3]: Third", self.shell(b"update staged\nshutdown\n"))
                 self.assertEqual(self.disk.read_bytes(), sector(before, 2, new))
 
     def test_damaged_active_and_both_damaged_then_repair(self):
@@ -161,25 +167,25 @@ class GuestTests(unittest.TestCase):
 
     def test_power_cut_after_install_survives_a_cold_boot(self):
         self.guest.stage(self.disk, 1, "Durable")
-        self.shell(b"update\n", kill_after=b"active motd [1]: Durable\nstone> ")
+        self.shell(b"update staged\n", kill_after=b"active motd [1]: Durable\nstone> ")
         self.assertIn("active motd [1]: Durable", self.shell())
 
     def test_read_only_disk_reports_write_failure_then_retries(self):
         self.install(1, "Old")
         self.guest.stage(self.disk, 2, "New")
         before = self.disk.read_bytes()
-        lines = self.shell(b"update\nstatus\nshutdown\n", readonly=True)
+        lines = self.shell(b"update staged\nstatus\nshutdown\n", readonly=True)
         self.assertIn("updates: component write", lines)
         self.assertNotIn(INSTALL + "2", lines)
         self.assertEqual(lines.count("active motd [1]: Old"), 2)
         self.assertEqual(self.disk.read_bytes(), before)
-        self.assertIn("active motd [2]: New", self.shell(b"update\nshutdown\n"))
+        self.assertIn("active motd [2]: New", self.shell(b"update staged\nshutdown\n"))
 
     def test_foreign_disk_header_is_never_written(self):
         self.guest.stage(self.disk, 1, "pending")
         before = bytes(16) + self.disk.read_bytes()[16:]
         self.disk.write_bytes(before)
-        lines = self.shell(b"status\nupdate\nshutdown\n")
+        lines = self.shell(b"status\nupdate staged\nshutdown\n")
         self.assertEqual(lines.count("updates: unrecognized component disk"), 3)
         self.assertIn("init: component storage unavailable", lines)
         self.assertEqual(self.disk.read_bytes(), before)
@@ -189,7 +195,7 @@ class GuestTests(unittest.TestCase):
         self.install(2**64 - 1, msg)
         self.guest.stage(self.disk, 1, "Older")
         before = self.disk.read_bytes()
-        lines = self.shell(b"update\nshutdown\n")
+        lines = self.shell(b"update staged\nshutdown\n")
         self.assertIn(OLD, lines)
         self.assertEqual(lines.count(f"active motd [{2**64 - 1}]: {msg}"), 2)
         self.assertEqual(self.disk.read_bytes(), before)
@@ -215,28 +221,52 @@ class GuestTests(unittest.TestCase):
         work = self.disk.parent
         output = work / "qualified"
         key = self.guest.other / "dev.secret"
-        qualify(self.guest, work, 7, "Qualified", key, output)
-        reference = work / "reference"
-        run(PUBLISHER, "pack", key, "7", "Qualified", reference)
-        self.assertEqual(output.read_bytes(), reference.read_bytes())
+        trial = Guest(work / "trial", release_public=self.guest.other / "dev.pub")
+        qualify(trial, work, 7, "Qualified", key, self.guest.qa / "dev.secret", output)
+        raw, note = prepare(work / "expected", key, 7, "Qualified")
+        expected = sign_test_result(work / "reference", self.guest.qa / "dev.secret",
+                                    self.guest.other / "dev.pub", raw, note)
+        self.assertEqual(output.read_bytes(), expected.read_bytes())
 
     def test_failed_guest_qualification_leaves_no_release_package(self):
-        # Use a signing identity the test kernel does not accept.
-        guest = copy(self.guest)
-        guest.keys = guest.other
         work = self.disk.parent
         output = work / "qualified"
+        # The guest trusts a different release identity. The trial must fail before approval.
         with self.assertRaisesRegex(AssertionError, "Update did not activate"):
-            qualify(guest, work, 7, "Candidate", self.guest.keys / "dev.secret", output)
+            qualify(self.guest, work, 7, "Candidate", self.guest.other / "dev.secret",
+                    self.guest.qa / "dev.secret", output)
         self.assertFalse(output.exists())
 
 
-def qualify(guest, work, generation, message, signing_key, out):
+def prepare(work, key, generation, message):
+    work.mkdir(parents=True, exist_ok=True)
+    raw, note = work / "component", work / "release-note"
+    run(PUBLISHER, "pack", key, str(generation), message, raw)
+    run(PUBLISHER, "release-note", key, raw, note)
+    return raw, note
+
+
+def sign_test_result(out, qa_key, release_pub, raw, note):
+    run(PUBLISHER, "sign-qualification", qa_key, release_pub, raw, note, out)
+    return out
+
+
+def qualify(trial_guest, work, generation, message, signing_key, test_key, out):
+    # The trial and final feed share the exact release-signed bytes, including their signature.
+    # Only the disposable qualification signature is replaced after the network install and reboot.
+    raw, note = prepare(work / "candidate", signing_key, generation, message)
+    release_pub = signing_key.with_name("dev.pub")
+    preview = sign_test_result(work / "trial.stone", trial_guest.qa / "dev.secret", release_pub, raw, note)
     disk = work / "candidate.img"
     run(PUBLISHER, "disk", disk)
-    guest.stage(disk, generation, message)
-    verify_update(guest.kernel, guest.init, disk, generation, message)
-    run(PUBLISHER, "pack", signing_key.resolve(), str(generation), message, out.resolve())
+    qualified = preview.read_bytes()
+    network_trial(trial_guest, disk, qualified, generation, message)
+    # Sign the precise release note and bytes that the trial guest consumed.
+    manifest, tested_raw = split_bundle(qualified)
+    final_raw, final_note = work / "tested-component", work / "tested-note"
+    final_raw.write_bytes(tested_raw)
+    final_note.write_bytes(manifest[:136])
+    sign_test_result(out, test_key, release_pub, final_raw, final_note)
 
 
 def main():
@@ -245,21 +275,27 @@ def main():
     parser.add_argument("--generation", type=int)
     parser.add_argument("--signing-key", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--test-key", type=Path)
+    parser.add_argument("--feed", type=Path, help="publish the qualified component to this feed directory")
     args = parser.parse_args()
-    options = [args.promote, args.generation, args.signing_key, args.out]
-    if any(x is not None for x in options) and not all(x is not None for x in options):
-        parser.error("promotion requires --promote, --generation, --signing-key and --out")
+    options = [args.promote, args.generation, args.signing_key, args.test_key, args.out]
+    if (args.feed or any(x is not None for x in options)) and not all(x is not None for x in options):
+        parser.error("promotion requires --promote, --generation, --signing-key, --test-key and --out")
     run("cargo", "test", "--release", "--locked", "-p", "stone-component", "--test", "records")
     run("cargo", "build", "--release", "--locked", "-p", "stone-release")
     with tempfile.TemporaryDirectory(prefix="stone-qa-") as name:
         work = Path(name)
         GuestTests.guest = Guest(work)
+        OnlineTests.guest = GuestTests.guest
         suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                                   for cls in (PublisherTests, GuestTests))
+                                   for cls in (PublisherTests, GuestTests, OnlineTests))
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)
         if args.promote is not None:
-            qualify(GuestTests.guest, work, args.generation, args.promote, args.signing_key, args.out)
+            trial = Guest(work / "trial-build", release_public=args.signing_key.with_name("dev.pub").resolve())
+            qualify(trial, work, args.generation, args.promote, args.signing_key, args.test_key, args.out)
+            if args.feed:
+                publish(args.feed, args.out.read_bytes())
             print("PASS qualified development package", flush=True)
 
 

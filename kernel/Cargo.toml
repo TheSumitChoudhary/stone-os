@@ -8,3 +8,5 @@ publish = false
 stone-component = { path = "../component" }
 ed25519-dalek = { version = "=2.2.0", default-features = false }
 virtio-drivers = { version = "=0.7.5", default-features = false }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp"] }
+httparse = { version = "1", default-features = false }

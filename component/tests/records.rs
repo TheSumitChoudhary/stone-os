@@ -103,3 +103,76 @@ fn unsigned_records_and_other_signers_are_rejected() {
     assert!(decode(&record, &key.verifying_key()).is_none());
     assert!(decode(&sign(record, &ephemeral_key()), &key.verifying_key()).is_none());
 }
+
+fn approvals(
+    raw: &Block,
+    release: &SigningKey,
+    qa: &SigningKey,
+) -> stone_component::feed::Manifest {
+    use stone_component::feed::*;
+    let desc = describe(raw, &release.verifying_key()).unwrap();
+    let mut m = [0; MANIFEST];
+    m[..DESCRIPTION].copy_from_slice(&desc);
+    m[DESCRIPTION..RELEASE_NOTE].copy_from_slice(&release.sign(&desc).to_bytes());
+    let passed = qa.sign(&m[..RELEASE_NOTE]);
+    m[RELEASE_NOTE..].copy_from_slice(&passed.to_bytes());
+    m
+}
+
+#[test]
+fn every_manifest_byte_is_authenticated_before_fetch() {
+    use stone_component::feed::*;
+    let release = ephemeral_key();
+    let qa = ephemeral_key();
+    let raw = sign(encode(9, b"test release").unwrap(), &release);
+    let m = approvals(&raw, &release, &qa);
+    assert_eq!(
+        offer(&m, &release.verifying_key(), &qa.verifying_key())
+            .unwrap()
+            .generation,
+        9
+    );
+    for i in 0..m.len() {
+        let mut changed = m;
+        changed[i] ^= 1;
+        assert!(
+            offer(&changed, &release.verifying_key(), &qa.verifying_key()).is_none(),
+            "byte {i}"
+        );
+    }
+}
+
+#[test]
+fn one_identity_cannot_claim_both_release_and_testing_roles() {
+    use stone_component::feed::*;
+    let key = ephemeral_key();
+    let raw = sign(encode(9, b"release").unwrap(), &key);
+    let m = approvals(&raw, &key, &key);
+    assert!(offer(&m, &key.verifying_key(), &key.verifying_key()).is_none());
+    assert!(join(&raw, &m, &key.verifying_key(), &key.verifying_key()).is_none());
+}
+
+#[test]
+fn boot_requires_the_exact_package_approved_by_both_keys() {
+    use stone_component::feed::*;
+    let release = ephemeral_key();
+    let qa = ephemeral_key();
+    let raw = sign(encode(9, b"release").unwrap(), &release);
+    let other = sign(encode(9, b"different").unwrap(), &release);
+    let m = approvals(&raw, &release, &qa);
+    let bundle = join(&raw, &m, &release.verifying_key(), &qa.verifying_key()).unwrap();
+    assert_eq!(
+        installed(&bundle, &release.verifying_key(), &qa.verifying_key()),
+        Some((9, "release"))
+    );
+    assert!(installed(&raw, &release.verifying_key(), &qa.verifying_key()).is_none());
+    assert!(join(&other, &m, &release.verifying_key(), &qa.verifying_key()).is_none());
+    for i in 0..bundle.len() {
+        let mut changed = bundle;
+        changed[i] ^= 1;
+        assert!(
+            installed(&changed, &release.verifying_key(), &qa.verifying_key()).is_none(),
+            "byte {i}"
+        );
+    }
+}

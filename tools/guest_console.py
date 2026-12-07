@@ -72,7 +72,7 @@ def verify_update(kernel, init, disk, generation, message):
     with tempfile.TemporaryDirectory(prefix="stone-reboot-") as name:
         copy = Path(name) / "components.img"
         shutil.copyfile(disk, copy)
-        applied = boot(kernel, init, copy, b"update\nshutdown\n")
+        applied = boot(kernel, init, copy, b"update staged\nshutdown\n")
         if installed not in applied or active not in applied:
             raise AssertionError("Update did not activate\n" + "\n".join(applied))
         with copy.open("r+b") as store:

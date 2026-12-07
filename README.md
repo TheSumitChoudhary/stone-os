@@ -16,28 +16,37 @@ make run
 
 At the `stone>` prompt, type `status` to see the active generation and its message. A fresh disk starts at generation 0. Type `shutdown` to return to Linux.
 
-## Try a rolling component update
+## Download an update from inside Stone OS
 
-With the guest shut down, run these commands on the host after the first boot.
+On the host, run `make build` and publish the first component to your development feed. These commands assume a fresh checkout.
 
 ```sh
 python3 tools/test_guest.py --promote 'Welcome to Stone OS' --generation 1 \
-    --signing-key work/keys/dev.secret --out work/motd-1.stone
-target/release/stone-release stage work/motd-1.stone work/components.img
-make run
+    --signing-key work/keys/dev.secret --test-key work/qa/dev.secret \
+    --out work/qualified-1.stone --feed work/feed
+make serve
 ```
 
-The first command runs the emulator tests, installs the candidate on a disposable disk and reboots it. Once those checks pass, it signs that same message and generation with your local development key. The second command places the package on the guest's disk.
-
-At the prompt, type `update`. The running kernel checks the Ed25519 signature and generation, writes the inactive slot, flushes it and verifies the stored bytes.
+In another terminal run `make run`. At the Stone OS prompt, type `update`. The guest uses its own virtio Ethernet driver and TCP/IP stack to fetch the manifest, verify both Ed25519 signatures and request the component by its SHA-256 digest. It verifies the downloaded bytes before writing the inactive slot. Type `status` to see the active version.
 
 ```text
 stone> update
+updates: release and test signatures verified for generation 1
 updates: installed signed motd generation 1
 active motd [1]: Welcome to Stone OS
 ```
 
-Type `shutdown` and run `make run` again. Generation 1 is now the startup message. To try another update, choose a higher generation and a new output filename. Each local build creates its own development identity under `work/keys/` on first use. Keep `dev.secret` private.
+To publish while the guest is running, repeat the promotion command with a higher generation, a new message and a fresh output filename. Type `update` again in the same guest. After `shutdown` and `make run`, the installed message is available offline.
+
+The default QEMU feed is the host's loopback service on port 8080. `update 9090` selects another port. `update 192.0.2.10:8080` selects an IPv4 endpoint. The client supports bounded HTTP/1.0 transfers with a content length. The signatures authenticate the release and its test approval. HTTP traffic is visible to the network.
+
+## What qualifies a release
+
+The release key signs the component and its manifest description. The promotion command runs the regression suite, downloads the exact candidate into a disposable guest, installs it and verifies a cold boot. A separate test key then signs the release note for those exact bytes. The manifest identifies the QEMU development channel, startup-message component, test policy, generation and digest.
+
+The guest pins both public keys and requires different signers. It checks both signatures before requesting the component, verifies the digest and package signature on arrival, and rechecks the stored approvals at boot. The test signature is a statement from the holder of the test key. In this local development setup the builder holds both private keys. Serve only `work/feed` and keep `work/keys` and `work/qa` private.
+
+Disks from the earlier single-signature prototype retain their layout. The updated kernel uses the built-in message until it finds a component with both approvals. `update staged` accepts an offline qualified bundle under the same policy.
 
 ## Run the tests
 
@@ -51,12 +60,12 @@ Run `make test` on Linux. Each run generates temporary keys and starts QEMU with
 | Updates and recovery | Sixteen successive updates, replay rejection, torn writes at thirteen byte boundaries, loss of both slots, forced emulator termination after an acknowledged update, recovery on cold boot |
 | Release qualification | Successful candidates are signed with the selected development key. A candidate rejected by the guest produces no release package. |
 
-GitHub Actions runs the suite on x86-64 and Arm64 Linux hosts. Each job also stages the final signed package, installs it from the development shell and reboots with the staging sector cleared. The recovery cases model emulated storage. Physical Razr flash behavior still needs hardware tests. [GitHub Actions runs](https://github.com/TheSumitChoudhary/stone-os/actions/workflows/emulator.yml)
+GitHub Actions runs the suite on x86-64 and Arm64 Linux hosts. Each job also serves the published feed, downloads the final component in the development guest and reboots with the feed offline. The recovery cases model emulated storage. Physical Razr flash behavior still needs hardware tests. [GitHub Actions runs](https://github.com/TheSumitChoudhary/stone-os/actions/workflows/emulator.yml)
 
 ## Path to the Razr Fold
 
 The hardware target is the US Motorola Razr Fold XT2651-2 (`blanc`). Stone OS currently runs in QEMU only. The existing Android-based RestlessOS installer and the owner's fold test belong to the separate [RestlessOS Razr Fold project](https://thesumitchoudhary.github.io/restlessos-blanc/).
 
-Getting updates directly on the phone requires an authenticated network update service, signing-key rotation and trusted storage for release versions. Today the host delivers the candidate to the virtual disk. Restoring a whole older disk snapshot also restores its version history.
+The direct update client currently runs on emulated Ethernet. A production phone channel still needs hardware networking, protected signing roles, key rotation, freshness checks and trusted version storage. Restoring a whole older disk snapshot also restores its version history.
 
 Boot-critical updates will need a verified boot path and a health check that can return to a working kernel and userspace. The first hardware milestone is a recoverable native boot on the XT2651-2, followed by display, hinge, touch, storage, radio and power-management support.

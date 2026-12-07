@@ -1,11 +1,16 @@
 #![no_std]
 #![no_main]
-use core::arch::asm;
+use core::{arch::asm, net::Ipv4Addr};
 
 fn syscall(op: u64, arg: u64) -> u64 {
     let mut result = op;
     unsafe { asm!("svc #0", inout("x0") result, in("x1") arg) }
     result
+}
+
+fn download(ip: Ipv4Addr, port: u16) {
+    let endpoint = (u64::from(u32::from(ip)) << 16) | u64::from(port);
+    syscall(5, endpoint);
 }
 
 fn print(text: &str) {
@@ -26,7 +31,7 @@ pub extern "C" fn _start() -> ! {
     if status != 0 {
         print("init: component storage unavailable\n");
     }
-    print("Commands: status, update, shutdown\n");
+    print("Commands: status, update [IPv4:port], update staged, shutdown\n");
     loop {
         print("stone> ");
         let mut buf = [0u8; 32];
@@ -54,8 +59,24 @@ pub extern "C" fn _start() -> ! {
             Some(b"status") => {
                 syscall(4, 0);
             }
-            Some(b"update") => {
+            Some(b"update staged") => {
                 syscall(1, 0);
+            }
+            Some(b"update") => {
+                download(Ipv4Addr::new(10, 0, 2, 2), 8080);
+            }
+            Some(cmd) if cmd.starts_with(b"update ") => {
+                let endpoint = core::str::from_utf8(&cmd[7..]).ok().and_then(|arg| {
+                    let (ip, port) = match arg.split_once(':') {
+                        Some((ip, port)) => (ip.parse::<Ipv4Addr>().ok()?, port),
+                        None => (Ipv4Addr::new(10, 0, 2, 2), arg),
+                    };
+                    Some((ip, port.parse::<u16>().ok()?))
+                });
+                match endpoint {
+                    Some((ip, port)) if port > 0 => download(ip, port),
+                    _ => print("Use update [port or IPv4:port]\n"),
+                }
             }
             Some(b"shutdown") => {
                 syscall(2, 0);

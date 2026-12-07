@@ -40,13 +40,17 @@ unsafe impl Hal for Machine {
 
 pub type Disk = VirtIOBlk<Machine, MmioTransport>;
 pub fn open() -> Option<Disk> {
-    // The demo creates exactly one small component disk. A magic header is also checked before writing.
+    let disk = Disk::new(transport(DeviceType::Block)?).ok()?;
+    (disk.capacity() == 8).then_some(disk)
+}
+
+// The virt board has 32 non-overlapping virtio MMIO transports.
+pub fn transport(kind: DeviceType) -> Option<MmioTransport> {
     for addr in (0x0a00_0000..0x0a00_4000usize).step_by(0x200) {
         let header = NonNull::new(addr as *mut VirtIOHeader)?;
         if let Ok(transport) = unsafe { MmioTransport::new(header) } {
-            if transport.device_type() == DeviceType::Block {
-                let disk = Disk::new(transport).ok()?;
-                return (disk.capacity() == 8).then_some(disk);
+            if transport.device_type() == kind {
+                return Some(transport);
             }
         }
     }

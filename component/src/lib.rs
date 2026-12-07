@@ -39,3 +39,5 @@ pub fn encode(version: u64, message: &[u8]) -> Option<Block> {
     record[42..42 + message.len()].copy_from_slice(message);
     Some(record)
 }
+
+pub mod feed;
