@@ -1,4 +1,5 @@
 """Publish immutable component bytes before atomically switching the development channel."""
+
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -41,7 +42,9 @@ def publish(folder, bundle):
             old = current.read_bytes()
             if len(old) != len(manifest):
                 raise ValueError("invalid current feed manifest")
-            if old != manifest and int.from_bytes(old[32:40], "little") >= int.from_bytes(manifest[32:40], "little"):
+            if old != manifest and int.from_bytes(old[32:40], "little") >= int.from_bytes(
+                manifest[32:40], "little"
+            ):
                 raise ValueError("channel generation must increase")
         dest = folder / blob_path(raw)[1:]
         if dest.exists():
@@ -76,6 +79,7 @@ def atomic_write(path, data):
 def test_server(respond):
     """Serve only the test fixture's explicit routes on an ephemeral loopback port."""
     requests = []
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             requests.append(self.path)
@@ -117,7 +121,11 @@ def network_trial(guest, disk, bundle, generation, message):
     active = f"active motd [{generation}]: {message}"
     with serve_bundle(bundle) as (port, requests):
         applied = guest.boot(disk, f"update {port}\nshutdown\n".encode())
-    if requests != [MANIFEST_PATH, blob_path(raw)] or f"updates: installed signed motd generation {generation}" not in applied or active not in applied:
+    if (
+        requests != [MANIFEST_PATH, blob_path(raw)]
+        or f"updates: installed signed motd generation {generation}" not in applied
+        or active not in applied
+    ):
         raise AssertionError("Update did not activate\n" + "\n".join(applied))
     if active not in guest.boot(disk):
         raise AssertionError("Downloaded component did not survive a cold boot")
@@ -127,10 +135,15 @@ def network_trial(guest, disk, bundle, generation, message):
 def disk_feed(folder, port):
     if not (folder / "channel.manifest").is_file():
         raise ValueError("publish a qualified component before starting the feed")
+
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
             digest = self.path.removeprefix("/blobs/")
-            if self.path == MANIFEST_PATH or (self.path.startswith("/blobs/") and len(digest)==64 and all(c in "0123456789abcdef" for c in digest)):
+            if self.path == MANIFEST_PATH or (
+                self.path.startswith("/blobs/")
+                and len(digest) == 64
+                and all(c in "0123456789abcdef" for c in digest)
+            ):
                 super().do_GET()
             else:
                 self.send_error(404)
@@ -138,8 +151,8 @@ def disk_feed(folder, port):
         def do_HEAD(self):
             self.send_error(405)
 
-    with ThreadingHTTPServer(("127.0.0.1",port), partial(Handler,directory=str(folder))) as srv:
-        thread=Thread(target=srv.serve_forever,kwargs={"poll_interval":0.05},daemon=True)
+    with ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(folder))) as srv:
+        thread = Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         try:
             yield srv.server_port

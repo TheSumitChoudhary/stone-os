@@ -6,7 +6,7 @@ package Devices is
    function Flush return Boolean;
    function Has_Disk return Boolean;
    function Has_Net return Boolean;
-   subtype MAC_Address is Bytes(0..5);
+   subtype MAC_Address is Bytes (0 .. 5);
    function MAC return MAC_Address;
    function Receive (Data : out Bytes) return Natural;
    function Transmit (Data : Bytes) return Boolean;

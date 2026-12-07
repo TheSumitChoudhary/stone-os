@@ -1,4 +1,5 @@
 """Serve a qualified local feed or check it from a real Stone OS development kernel."""
+
 import argparse
 from pathlib import Path
 import shutil
@@ -35,7 +36,10 @@ def main():
         with disk_feed(args.feed, 0) as port:
             lines = boot(args.kernel, args.init, disk, f"update {port}\nshutdown\n".encode())
         active = f"active motd [{args.generation}]: {args.message}"
-        if f"updates: installed signed motd generation {args.generation}" not in lines or active not in lines:
+        if (
+            f"updates: installed signed motd generation {args.generation}" not in lines
+            or active not in lines
+        ):
             raise AssertionError(lines)
         if active not in boot(args.kernel, args.init, disk):
             raise AssertionError("installed component did not persist after the feed went offline")

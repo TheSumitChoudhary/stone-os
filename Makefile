@@ -4,10 +4,13 @@ PUBLISHER = target/release/stone-release
 ADA_GNATMAKE ?= gnatmake
 
 .PHONY: build run test serve publisher guest-deps test-format
-publisher: $(PUBLISHER)
-$(PUBLISHER): $(wildcard ada/common/* ada/release/*)
-	mkdir -p target/ada-host target/release
-	cd target/ada-host && $(ADA_GNATMAKE) -q -gnat2022 -O2 -I../../ada/common -I../../ada/release ../../ada/release/stone_release.adb -o ../release/stone-release -largs -lsodium
+publisher: target/ada-host/stone-release
+	mkdir -p target/release
+	ln -sfn ../ada-host/stone-release $(PUBLISHER)
+
+target/ada-host/stone-release: $(wildcard ada/common/* ada/release/*)
+	mkdir -p target/ada-host
+	cd target/ada-host && flock .build.lock $(ADA_GNATMAKE) -q -gnat2022 -O2 -I../../ada/common -I../../ada/release ../../ada/release/stone_release.adb -o stone-release -largs -lsodium
 
 guest-deps: target/ada-deps/.built
 target/ada-deps/.built: tools/ada_deps.py $(wildcard ada/config/*.h ada/config/arch/*.h)

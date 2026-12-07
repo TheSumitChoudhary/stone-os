@@ -1,89 +1,204 @@
-with Board; use Board; with Devices; with Network; with Components; use Components;
+with Board;      use Board;
+with Devices;
+with Network;
+with Components; use Components;
 with Interfaces; use Interfaces;
 package body OS is
-   Release_Key : Key with Import, Convention=>C, External_Name=>"stone_release_key";
-   Test_Key : Key with Import, Convention=>C, External_Name=>"stone_test_key";
-   function EL return U64 with Import, Convention=>C, External_Name=>"stone_el";
-   function ESR return U64 with Import, Convention=>C, External_Name=>"stone_esr";
-   function SPSR return U64 with Import, Convention=>C, External_Name=>"stone_spsr";
-   function FAR return U64 with Import, Convention=>C, External_Name=>"stone_far";
-   function ELR return U64 with Import, Convention=>C, External_Name=>"stone_elr";
-   procedure MMU with Import, Convention=>C, External_Name=>"stone_mmu";
-   procedure Enter_User with Import, Convention=>C, External_Name=>"stone_enter_user", No_Return;
-   Seen : Boolean:=False;
+   Release_Key : Key with
+      Import,
+      Convention    => C,
+      External_Name => "stone_release_key";
+   Test_Key : Key with
+      Import,
+      Convention    => C,
+      External_Name => "stone_test_key";
+   function EL return U64 with
+      Import,
+      Convention    => C,
+      External_Name => "stone_el";
+   function ESR return U64 with
+      Import,
+      Convention    => C,
+      External_Name => "stone_esr";
+   function SPSR return U64 with
+      Import,
+      Convention    => C,
+      External_Name => "stone_spsr";
+   function FAR return U64 with
+      Import,
+      Convention    => C,
+      External_Name => "stone_far";
+   function ELR return U64 with
+      Import,
+      Convention    => C,
+      External_Name => "stone_elr";
+   procedure MMU with
+      Import,
+      Convention    => C,
+      External_Name => "stone_mmu";
+   procedure Enter_User with
+      Import,
+      Convention    => C,
+      External_Name => "stone_enter_user",
+      No_Return;
+   Seen : Boolean := False;
    procedure Main is
    begin
-      Console("Stone OS | AArch64 QEMU virt | Ada kernel EL"); Num(EL/4); Line("");
-      if EL/=4 then Stop; end if;
-      MMU; Devices.Initialize; Network.Initialize; Enter_User;
-   end;
-   procedure Panic is begin Line("PANIC Ada runtime check"); Stop; end;
-   procedure Fault is
-      E : constant U64:=ESR;
+      Console ("Stone OS | AArch64 QEMU virt | Ada kernel EL");
+      Num (EL / 4);
+      Line ("");
+      if EL /= 4 then
+         Stop;
+      end if;
+      MMU;
+      Devices.Initialize;
+      Network.Initialize;
+      Enter_User;
+   end Main;
+   procedure Panic is
    begin
-      Console("FAULT ec=0x");Num(Shift_Right(E,26),16);Console(" status=0x");Num(E and 63,16);
-      Console(" addr=0x");Num(FAR,16);Console(" pc=0x");Num(ELR,16);Line("");Stop;
-   end;
+      Line ("PANIC Ada runtime check");
+      Stop;
+   end Panic;
+   procedure Fault is
+      E : constant U64 := ESR;
+   begin
+      Console ("FAULT ec=0x");
+      Num (Shift_Right (E, 26), 16);
+      Console (" status=0x");
+      Num (E and 63, 16);
+      Console (" addr=0x");
+      Num (FAR, 16);
+      Console (" pc=0x");
+      Num (ELR, 16);
+      Line ("");
+      Stop;
+   end Fault;
    function Update (Op, Endpoint : U64) return U64 is
       Header, Selected, Candidate, Raw, Readback : Sector;
-      M : Manifest; Active : Natural:=3; Version : U64:=0; Have : Boolean:=False;
-      function Error(S:String) return U64 is begin Console("updates: ");Line(S);return 1;end;
+      M                                          : Manifest;
+      Active                                     : Natural := 3;
+      Version                                    : U64     := 0;
+      Have                                       : Boolean := False;
+      function Error (S : String) return U64 is
+      begin
+         Console ("updates: ");
+         Line (S);
+         return 1;
+      end Error;
    begin
-      if Release_Key=Test_Key then return Error("release and test keys must differ"); end if;
-      if not Devices.Has_Disk or else not Devices.Read_Sector(0,Header) then return Error("disk header read"); end if;
-      if not Matches(Header,0,Disk_Magic) then return Error("unrecognized component disk"); end if;
-      for I in 2..3 loop
-         if not Devices.Read_Sector(I,Raw) then return Error("component slot read"); end if;
-         if Installed(Raw,Release_Key,Test_Key) and then Number(Raw,32,8)>=Version then
-            Version:=Number(Raw,32,8);Active:=I;Selected:=Raw;
+      if Release_Key = Test_Key then
+         return Error ("release and test keys must differ");
+      end if;
+      if not Devices.Has_Disk or else not Devices.Read_Sector (0, Header) then
+         return Error ("disk header read");
+      end if;
+      if not Matches (Header, 0, Disk_Magic) then
+         return Error ("unrecognized component disk");
+      end if;
+      for I in 2 .. 3 loop
+         if not Devices.Read_Sector (I, Raw) then
+            return Error ("component slot read");
+         end if;
+         if Installed (Raw, Release_Key, Test_Key) and then Number (Raw, 32, 8) >= Version then
+            Version  := Number (Raw, 32, 8);
+            Active   := I;
+            Selected := Raw;
          end if;
       end loop;
-      if Op=1 then
-         if not Devices.Read_Sector(1,Candidate) then return Error("staged package read");end if;
-         Have:=Candidate/=(Candidate'Range=>0);
-      elsif Op=5 then
-         if not Network.Get(Endpoint,"/channel.manifest",M) then return 1;end if;
-         if not Offer_OK(M,Release_Key,Test_Key) then return Error("release or test signature rejected");end if;
-         if Number(M,32,8)<=Version then Line("updates: generation already active or older");
+      if Op = 1 then
+         if not Devices.Read_Sector (1, Candidate) then
+            return Error ("staged package read");
+         end if;
+         Have := Candidate /= (Candidate'Range => 0);
+      elsif Op = 5 then
+         if not Network.Get (Endpoint, "/channel.manifest", M) then
+            return 1;
+         end if;
+         if not Offer_OK (M, Release_Key, Test_Key) then
+            return Error ("release or test signature rejected");
+         end if;
+         if Number (M, 32, 8) <= Version then
+            Line ("updates: generation already active or older");
          else
-            Console("updates: release and test signatures verified for generation ");Num(Number(M,32,8));Line("");
-            if not Network.Get(Endpoint,Blob_Path(M),Raw) then return 1;end if;
-            if not Join(Raw,M,Release_Key,Test_Key,Candidate) then return Error("downloaded component rejected");end if;
-            Have:=True;
+            Console ("updates: release and test signatures verified for generation ");
+            Num (Number (M, 32, 8));
+            Line ("");
+            if not Network.Get (Endpoint, Blob_Path (M), Raw) then
+               return 1;
+            end if;
+            if not Join (Raw, M, Release_Key, Test_Key, Candidate) then
+               return Error ("downloaded component rejected");
+            end if;
+            Have := True;
          end if;
       end if;
       if Have then
-         if not Installed(Candidate,Release_Key,Test_Key) then Line("updates: rejected invalid package");
-         elsif Number(Candidate,32,8)<=Version then Line("updates: generation already active or older");
+         if not Installed (Candidate, Release_Key, Test_Key) then
+            Line ("updates: rejected invalid package");
+         elsif Number (Candidate, 32, 8) <= Version then
+            Line ("updates: generation already active or older");
          else
-            Active:=5-Active;
-            if not Devices.Write_Sector(Active,Candidate) then return Error("component write");end if;
-            if not Devices.Flush then return Error("component flush");end if;
-            if not Devices.Read_Sector(Active,Readback) or else Readback/=Candidate or else not Installed(Readback,Release_Key,Test_Key) then
-               return Error("component readback");
+            Active := 5 - Active;
+            if not Devices.Write_Sector (Active, Candidate) then
+               return Error ("component write");
             end if;
-            Selected:=Readback;Version:=Number(Selected,32,8);
-            Console("updates: installed signed motd generation ");Num(Version);Line("");
+            if not Devices.Flush then
+               return Error ("component flush");
+            end if;
+            if not Devices.Read_Sector (Active, Readback)
+              or else Readback /= Candidate
+              or else not Installed (Readback, Release_Key, Test_Key)
+            then
+               return Error ("component readback");
+            end if;
+            Selected := Readback;
+            Version  := Number (Selected, 32, 8);
+            Console ("updates: installed signed motd generation ");
+            Num (Version);
+            Line ("");
          end if;
       end if;
-      Console("active motd [");Num(Version);Console("]: ");
-      if Version=0 then Line("Stone OS development");
+      Console ("active motd [");
+      Num (Version);
+      Console ("]: ");
+      if Version = 0 then
+         Line ("Stone OS development");
       else
-         for I in 42..41+Natural(Number(Selected,40,2)) loop Console((1=>Character'Val(Selected(I))));end loop;
-         Line("");
+         for I in 42 .. 41 + Natural (Number (Selected, 40, 2)) loop
+            Console ((1 => Character'Val (Selected (I))));
+         end loop;
+         Line ("");
       end if;
       return 0;
-   end;
-   function Dispatch (Op,Value:U64) return U64 is
+   end Update;
+   function Dispatch (Op, Value : U64) return U64 is
    begin
-      if Shift_Right(ESR,26)/=16#15# or else (SPSR and 15)/=0 then Fault;end if;
-      if not Seen then Seen:=True;Line("kernel: first syscall from EL0");end if;
+      if Shift_Right (ESR, 26) /= 16#15# or else (SPSR and 15) /= 0 then
+         Fault;
+      end if;
+      if not Seen then
+         Seen := True;
+         Line ("kernel: first syscall from EL0");
+      end if;
       case Op is
-         when 0 => if Value=10 or else Value in 32..126 then Console((1=>Character'Val(Value)));end if; return 0;
-         when 1|4|5 => return Update(Op,Value);
-         when 2 => Line("kernel: shutdown");Stop;
-         when 3 => while (Read32(16#0900_0018#) and 16)/=0 loop null;end loop;return U64(Read32(16#0900_0000#) and 255);
-         when others=>return U64'Last;
+         when 0 =>
+            if Value = 10 or else Value in 32 .. 126 then
+               Console ((1 => Character'Val (Value)));
+            end if;
+            return 0;
+         when 1 | 4 | 5 =>
+            return Update (Op, Value);
+         when 2 =>
+            Line ("kernel: shutdown");
+            Stop;
+         when 3 =>
+            while (Read32 (16#0900_0018#) and 16) /= 0 loop
+               null;
+            end loop;
+            return U64 (Read32 (16#0900_0000#) and 255);
+         when others =>
+            return U64'Last;
       end case;
-   end;
+   end Dispatch;
 end OS;

@@ -73,7 +73,7 @@ GitHub Actions runs the suite on x86-64 and Arm64 Linux hosts. Each job also ser
 
 The EL1 kernel, EL0 shell, virtio block and Ethernet drivers, HTTP client, update policy and Linux signing utility are written in Ada. AArch64 assembly handles reset, exception entry, privilege changes and a few freestanding runtime primitives. The guest links lwIP for TCP/IP and libsodium for Ed25519 and SHA-256. Python drives the build, emulator tests and development feed.
 
-The Ada implementation uses the signed component, manifest and disk formats from the [Rust reference revision](https://github.com/TheSumitChoudhary/stone-os/tree/871a2bfef218dd202f4013feda39da94a13fa822). Both implementations have downloaded and booted components produced by the other.
+The Ada implementation uses the signed component, manifest and disk formats from the [Rust reference revision](https://github.com/TheSumitChoudhary/stone-os/tree/871a2bfef218dd202f4013feda39da94a13fa822). Both implementations have downloaded and booted components produced by the other. The test suite keeps a signed reference fixture and its two public keys so this compatibility check runs without the old toolchain.
 
 ## Path to the Razr Fold
 
