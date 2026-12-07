@@ -10,7 +10,7 @@ On x86-64 Ubuntu 24.04, install the native and AArch64 Ada compilers, developmen
 
 ```sh
 sudo apt-get update
-sudo apt-get install gnat gnat-aarch64-linux-gnu libc6-dev-arm64-cross libsodium-dev make python3 qemu-system-arm
+sudo apt-get install gnat gcc-aarch64-linux-gnu gnat-13-aarch64-linux-gnu libc6-dev-arm64-cross libsodium-dev make python3 qemu-system-arm
 ```
 
 On Arm64 Ubuntu, the native GNAT compiler also builds the guest. Install `gnat libsodium-dev make python3 qemu-system-arm`. The first build downloads checksum-pinned lwIP and libsodium sources to build the freestanding guest libraries.

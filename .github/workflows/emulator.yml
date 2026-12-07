@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update -qq
           packages=(gnat make libsodium-dev qemu-system-arm)
           if [ "$(dpkg --print-architecture)" = amd64 ]; then
-            packages+=(gnat-aarch64-linux-gnu libc6-dev-arm64-cross)
+            packages+=(gcc-aarch64-linux-gnu gnat-13-aarch64-linux-gnu libc6-dev-arm64-cross)
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build the guest and qualify a development update

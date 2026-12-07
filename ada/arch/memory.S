@@ -42,3 +42,18 @@ strlen: mov x1,x0
    sub x0,x1,x0
    sub x0,x0,#1
    ret
+
+/* The Ubuntu toolchain emits these checked primitives even in a freestanding link. */
+.global __memcpy_chk,__memmove_chk,__memset_chk
+__memcpy_chk:
+    cmp x2,x3
+    b.hi stone_panic
+    b memcpy
+__memmove_chk:
+    cmp x2,x3
+    b.hi stone_panic
+    b memmove
+__memset_chk:
+    cmp x2,x3
+    b.hi stone_panic
+    b memset
