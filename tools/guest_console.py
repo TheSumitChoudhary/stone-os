@@ -57,7 +57,7 @@ def boot(kernel, init, disk, commands=b"shutdown\n", *, readonly=False, kill_aft
         raise AssertionError(lines)
     if any(line.startswith(("PANIC ", "init: panic")) for line in lines):
         raise AssertionError(lines)
-    for marker in ["Stone OS | AArch64 QEMU virt | Rust kernel EL1", "kernel: first syscall from EL0"]:
+    for marker in ["Stone OS | AArch64 QEMU virt | Ada kernel EL1", "kernel: first syscall from EL0"]:
         if marker not in lines:
             raise AssertionError(lines)
     if not (kill_after or fault) and (not lines or lines[-1] != "kernel: shutdown"):

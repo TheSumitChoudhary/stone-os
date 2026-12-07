@@ -14,17 +14,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install AArch64 emulator
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-system-arm
+      - name: Install GNAT, native crypto headers and QEMU
+        run: |
+          sudo apt-get update -qq
+          packages=(gnat make libsodium-dev qemu-system-arm)
+          if [ "$(dpkg --print-architecture)" = amd64 ]; then
+            packages+=(gnat-aarch64-linux-gnu libc6-dev-arm64-cross)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build the guest and qualify a development update
         run: |
-          cargo fmt --all -- --check
           make build
           python3 tools/test_guest.py --promote 'Welcome to Stone OS' --generation 1 \
             --signing-key work/keys/dev.secret --test-key work/qa/dev.secret \
             --out work/motd-1.stone --feed work/feed
       - name: Download from the published feed and cold boot offline
         run: |
-          guest=target/aarch64-unknown-none/release
+          guest=target/ada-guest
           python3 tools/dev_feed.py check work/feed "$guest/stone-kernel" "$guest/stone-init" \
             work/components.img 1 'Welcome to Stone OS'

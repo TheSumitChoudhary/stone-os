@@ -1,19 +1,33 @@
-TARGET = aarch64-unknown-none
-GUEST = target/$(TARGET)/release
-PUBLISHER = target/release/stone-release
 WORK ?= $(CURDIR)/work
+GUEST = target/ada-guest
+PUBLISHER = target/release/stone-release
+ADA_GNATMAKE ?= gnatmake
 
-.PHONY: build run test serve
-build:
-	cargo build --locked --release -p stone-release
+.PHONY: build run test serve publisher guest-deps test-format
+publisher: $(PUBLISHER)
+$(PUBLISHER): $(wildcard ada/common/* ada/release/*)
+	mkdir -p target/ada-host target/release
+	cd target/ada-host && $(ADA_GNATMAKE) -q -gnat2022 -O2 -I../../ada/common -I../../ada/release ../../ada/release/stone_release.adb -o ../release/stone-release -largs -lsodium
+
+guest-deps: target/ada-deps/.built
+target/ada-deps/.built: tools/ada_deps.py $(wildcard ada/config/*.h ada/config/arch/*.h)
+	python3 tools/ada_deps.py target/ada-deps
+	touch $@
+
+build: publisher guest-deps
 	mkdir -p "$(WORK)"
 	test -f "$(WORK)/keys/dev.pub" || $(PUBLISHER) keygen "$(WORK)/keys"
 	test -f "$(WORK)/qa/dev.pub" || $(PUBLISHER) keygen "$(WORK)/qa"
-	STONE_TEST_KEY="$(abspath $(WORK))/qa/dev.pub" STONE_VERIFY_KEY="$(abspath $(WORK))/keys/dev.pub" cargo build --locked --release --target $(TARGET) -p stone-kernel -p stone-init
+	python3 tools/build_ada_guest.py $(GUEST) "$(WORK)/keys/dev.pub" "$(WORK)/qa/dev.pub"
 	test -f "$(WORK)/components.img" || $(PUBLISHER) disk "$(WORK)/components.img"
 
 run: build
 	tools/run-guest $(GUEST)/stone-kernel $(GUEST)/stone-init "$(WORK)/components.img"
+
+test-format: publisher
+	mkdir -p target/format-tests
+	cd target/format-tests && $(ADA_GNATMAKE) -q -gnat2022 -gnata -O2 -I../../ada/common -I../../ada/release ../../tests/format_tests.adb -o format-tests -largs -lsodium
+	target/format-tests/format-tests
 
 test:
 	python3 tools/test_guest.py

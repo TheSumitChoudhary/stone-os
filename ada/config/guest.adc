@@ -1,0 +1,2 @@
+-- All guest units start from ELF data and zeroed BSS, with no hosted elaboration runtime.
+pragma Restrictions (No_Elaboration_Code);

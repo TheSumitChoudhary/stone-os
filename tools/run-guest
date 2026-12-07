@@ -13,7 +13,7 @@ test -f "$3" && test "$(wc -c < "$3")" -eq 4096 || { echo "Expected an eight-sec
 init_file=$(printf '%s' "$2" | sed 's/,/,,/g')
 disk_file=$(printf '%s' "$3" | sed 's/,/,,/g')
 exec qemu-system-aarch64 -nodefaults -display none -monitor none -serial stdio \
-    -machine virt,virtualization=off,secure=off -cpu cortex-a57 -smp 1 -m 128M \
+    -global virtio-mmio.force-legacy=false -machine virt,virtualization=off,secure=off -cpu cortex-a57 -smp 1 -m 128M \
     -kernel "$1" -device "loader,file=$init_file" -drive "if=none,id=store,format=raw,readonly=$mode,file=$disk_file" \
     -device virtio-blk-device,drive=store \
     -netdev user,id=feed,ipv6=off -device virtio-net-device,netdev=feed

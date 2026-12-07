@@ -1,8 +1,7 @@
 """Test the Stone OS release tool and guest. Optionally qualify a new message before signing it."""
 import argparse
-import os
-from pathlib import Path
 import shutil
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
@@ -12,7 +11,6 @@ from test_network import OnlineTests
 from update_feed import network_trial, publish, split_bundle
 from test_publisher import PUBLISHER, PublisherTests
 
-TARGET = "aarch64-unknown-none"
 DEFAULT = "active motd [0]: Stone OS development"
 INSTALL = "updates: installed signed motd generation "
 OLD = "updates: generation already active or older"
@@ -30,18 +28,12 @@ class Guest:
         self.qa = work / "test-identity"
         for folder in [self.keys, self.other, self.qa]:
             run(PUBLISHER, "keygen", folder)
-        # Concurrent test runs have independent signing identities and guest artifacts.
-        target = work / "target"
-        build = ["cargo", "build", "--release", "--locked", "--target", TARGET, "--target-dir", target]
-        env = {**os.environ, "STONE_VERIFY_KEY": str(release_public or self.keys / "dev.pub"),
-               "STONE_TEST_KEY": str(self.qa / "dev.pub")}
-        run(*build, "-p", "stone-kernel", "-p", "stone-init", env=env)
-        self.kernel = target / TARGET / "release/stone-kernel"
-        built_init = target / TARGET / "release/stone-init"
-        self.init = work / "init.elf"
-        shutil.copyfile(built_init, self.init)
-        run(*build, "-p", "stone-init", "--features", "isolation-test", env=env)
-        self.probe = built_init
+        from build_ada_guest import build
+        target = work / "guest"
+        build(target, release_public or self.keys / "dev.pub", self.qa / "dev.pub")
+        self.kernel = target / "stone-kernel"
+        self.init = target / "stone-init"
+        self.probe = target / "isolation-init"
 
     def boot(self, disk, commands=b"shutdown\n", **kwargs):
         return boot(self.kernel, self.init, disk, commands, **kwargs)
@@ -281,8 +273,7 @@ def main():
     options = [args.promote, args.generation, args.signing_key, args.test_key, args.out]
     if (args.feed or any(x is not None for x in options)) and not all(x is not None for x in options):
         parser.error("promotion requires --promote, --generation, --signing-key, --test-key and --out")
-    run("cargo", "test", "--release", "--locked", "-p", "stone-component", "--test", "records")
-    run("cargo", "build", "--release", "--locked", "-p", "stone-release")
+    run("make", "publisher", "test-format", "guest-deps")
     with tempfile.TemporaryDirectory(prefix="stone-qa-") as name:
         work = Path(name)
         GuestTests.guest = Guest(work)

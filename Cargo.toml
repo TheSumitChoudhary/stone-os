@@ -1,8 +1,0 @@
-[workspace]
-members = ["kernel", "init", "component", "release"]
-resolver = "2"
-
-[profile.release]
-panic = "abort"
-opt-level = "s"
-codegen-units = 1

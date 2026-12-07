@@ -1,12 +1,19 @@
 # Stone OS
 
-Stone OS is a native Rust operating system for AArch64. Its first target is QEMU. It boots a Rust kernel, starts a separate Rust shell in user mode, and lets you install a signed update from inside that shell.
+Stone OS is a native Ada operating system for AArch64. Its first target is QEMU. It boots an Ada kernel, starts a separate Ada shell in user mode, and lets you install a signed update from inside that shell.
 
 The first updatable component is the message printed at startup. It is small enough to follow the whole release process, from testing a candidate to recovering the previous version after a damaged write.
 
 ## Boot it
 
-On Linux, install rustup, a C linker, Make, Python 3 and QEMU's AArch64 system emulator. On Ubuntu 24.04 the system packages are `build-essential python3 qemu-system-arm`. Cargo uses the Rust version and bare-metal target pinned in this repository.
+On x86-64 Ubuntu 24.04, install the native and AArch64 Ada compilers, development headers and emulator.
+
+```sh
+sudo apt-get update
+sudo apt-get install gnat gnat-aarch64-linux-gnu libc6-dev-arm64-cross libsodium-dev make python3 qemu-system-arm
+```
+
+On Arm64 Ubuntu, the native GNAT compiler also builds the guest. Install `gnat libsodium-dev make python3 qemu-system-arm`. The first build downloads checksum-pinned lwIP and libsodium sources to build the freestanding guest libraries.
 
 ```sh
 git clone https://github.com/TheSumitChoudhary/stone-os.git
@@ -61,6 +68,12 @@ Run `make test` on Linux. Each run generates temporary keys and starts QEMU with
 | Release qualification | Successful candidates are signed with the selected development key. A candidate rejected by the guest produces no release package. |
 
 GitHub Actions runs the suite on x86-64 and Arm64 Linux hosts. Each job also serves the published feed, downloads the final component in the development guest and reboots with the feed offline. The recovery cases model emulated storage. Physical Razr flash behavior still needs hardware tests. [GitHub Actions runs](https://github.com/TheSumitChoudhary/stone-os/actions/workflows/emulator.yml)
+
+## Implementation
+
+The EL1 kernel, EL0 shell, virtio block and Ethernet drivers, HTTP client, update policy and Linux signing utility are written in Ada. AArch64 assembly handles reset, exception entry, privilege changes and a few freestanding runtime primitives. The guest links lwIP for TCP/IP and libsodium for Ed25519 and SHA-256. Python drives the build, emulator tests and development feed.
+
+The Ada implementation uses the signed component, manifest and disk formats from the [Rust reference revision](https://github.com/TheSumitChoudhary/stone-os/tree/871a2bfef218dd202f4013feda39da94a13fa822). Both implementations have downloaded and booted components produced by the other.
 
 ## Path to the Razr Fold
 
