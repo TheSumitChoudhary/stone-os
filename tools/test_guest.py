@@ -8,6 +8,7 @@ import unittest
 
 from guest_console import ROOT, boot
 from test_network import OnlineTests
+from test_usability import UsabilityTests
 from update_feed import network_trial, publish, split_bundle
 from test_publisher import PUBLISHER, PublisherTests
 
@@ -278,8 +279,9 @@ def main():
         work = Path(name)
         GuestTests.guest = Guest(work)
         OnlineTests.guest = GuestTests.guest
+        UsabilityTests.guest = GuestTests.guest
         suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                                   for cls in (PublisherTests, GuestTests, OnlineTests))
+                                   for cls in (PublisherTests, GuestTests, OnlineTests, UsabilityTests))
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)
         if args.promote is not None:

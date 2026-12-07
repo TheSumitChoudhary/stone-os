@@ -41,7 +41,7 @@ def main():
             or active not in lines
         ):
             raise AssertionError(lines)
-        if active not in boot(args.kernel, args.init, disk):
+        if active not in boot(args.kernel, args.init, disk, network=False):
             raise AssertionError("installed component did not persist after the feed went offline")
         print("\n".join(lines))
         print("PASS downloaded from the published feed and cold booted offline")

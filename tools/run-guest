@@ -12,8 +12,14 @@ test -f "$3" && test "$(wc -c < "$3")" -eq 4096 || { echo "Expected an eight-sec
 # QEMU uses commas to separate properties even inside one shell argument.
 init_file=$(printf '%s' "$2" | sed 's/,/,,/g')
 disk_file=$(printf '%s' "$3" | sed 's/,/,,/g')
+kernel=$1
+case "${STONE_QEMU_NETWORK:-on}" in
+    on) set -- -netdev user,id=feed,ipv6=off -device virtio-net-device,netdev=feed ;;
+    off) set -- -nic none ;;
+    *) echo "Expected STONE_QEMU_NETWORK=on or off" >&2; exit 2 ;;
+esac
 exec qemu-system-aarch64 -nodefaults -display none -monitor none -serial stdio \
-    -global virtio-mmio.force-legacy=false -machine virt,virtualization=off,secure=off -cpu cortex-a57 -smp 1 -m 128M \
-    -kernel "$1" -device "loader,file=$init_file" -drive "if=none,id=store,format=raw,readonly=$mode,file=$disk_file" \
+    -global virtio-mmio.force-legacy=false -machine virt,virtualization=off,secure=off -cpu "${STONE_QEMU_CPU:-cortex-a57}" -smp 1 -m "${STONE_QEMU_MEMORY:-128M}" \
+    -kernel "$kernel" -device "loader,file=$init_file" -drive "if=none,id=store,format=raw,readonly=$mode,file=$disk_file" \
     -device virtio-blk-device,drive=store \
-    -netdev user,id=feed,ipv6=off -device virtio-net-device,netdev=feed
+    "$@"

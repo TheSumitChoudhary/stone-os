@@ -183,7 +183,7 @@ package body OS is
       end if;
       case Op is
          when 0 =>
-            if Value = 10 or else Value in 32 .. 126 then
+            if Value in 8 | 10 | 32 .. 126 then
                Console ((1 => Character'Val (Value)));
             end if;
             return 0;

@@ -13,14 +13,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def boot(kernel, init, disk, commands=b"shutdown\n", *, readonly=False, kill_after=None,
-         fault=None, timeout=20):
+         fault=None, timeout=20, cpu=None, memory=None, network=True):
     args = [ROOT / "tools/run-guest", kernel, init, disk]
     if readonly:
         args.append("--read-only")
+    env = dict(os.environ)
+    for key, value in [("STONE_QEMU_CPU", cpu), ("STONE_QEMU_MEMORY", memory)]:
+        if value is not None:
+            env[key] = value
+    if not network:
+        env["STONE_QEMU_NETWORK"] = "off"
     output = bytearray()
     deadline = time.monotonic() + timeout
     killed_at_marker = False
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
             with selectors.DefaultSelector() as poll:

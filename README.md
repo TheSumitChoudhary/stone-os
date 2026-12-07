@@ -1,6 +1,6 @@
 # Stone OS
 
-Stone OS is a native Ada operating system for AArch64. Its first target is QEMU. It boots an Ada kernel, starts a separate Ada shell in user mode, and lets you install a signed update from inside that shell.
+Stone OS is a native Ada operating system intended for multiple devices. We chose Ada because we treat device reliability as mission-critical. Our first release checks focus on preserving a working system through updates, interruptions and recovery. The first implementation runs on an AArch64 virtual board in QEMU. It boots an Ada kernel, starts a separate Ada shell in user mode, and downloads tested, signed components from inside that shell.
 
 The first updatable component is the message printed at startup. It is small enough to follow the whole release process, from testing a candidate to recovering the previous version after a damaged write.
 
@@ -21,7 +21,7 @@ cd stone-os
 make run
 ```
 
-At the `stone>` prompt, type `status` to see the active generation and its message. A fresh disk starts at generation 0. Type `shutdown` to return to Linux.
+At the `stone>` prompt, type `help` to list commands or `status` to see the active generation and its message. A fresh disk starts at generation 0. Type `shutdown` to return to Linux.
 
 ## Download an update from inside Stone OS
 
@@ -65,9 +65,10 @@ Run `make test` on Linux. Each run generates temporary keys and starts QEMU with
 | Release tool | Concurrent and interrupted key creation, existing outputs, malformed inputs, staging writes limited to the candidate sector |
 | Kernel and shell | User-mode startup, a protected kernel page, shell editing, long commands, read-only disks and unrecognized disk headers |
 | Updates and recovery | Sixteen successive updates, replay rejection, torn writes at thirteen byte boundaries, loss of both slots, forced emulator termination after an acknowledged update, recovery on cold boot |
+| Everyday use | First-boot help, typing and cancellation, operation without a network adapter, two live updates in one session and ten offline cold boots. A signed update runs on three emulated CPU and memory configurations. |
 | Release qualification | Successful candidates are signed with the selected development key. A candidate rejected by the guest produces no release package. |
 
-GitHub Actions runs the suite on x86-64 and Arm64 Linux hosts. Each job also serves the published feed, downloads the final component in the development guest and reboots with the feed offline. The recovery cases model emulated storage. Physical Razr flash behavior still needs hardware tests. [GitHub Actions runs](https://github.com/TheSumitChoudhary/stone-os/actions/workflows/emulator.yml)
+GitHub Actions runs the suite on x86-64 and Arm64 Linux hosts. Each job also serves the published feed, downloads the final component in the development guest and reboots with the feed offline. The recovery cases model emulated storage. Physical flash behavior needs separate tests on each supported model. [GitHub Actions runs](https://github.com/TheSumitChoudhary/stone-os/actions/workflows/emulator.yml)
 
 ## Implementation
 
@@ -75,10 +76,10 @@ The EL1 kernel, EL0 shell, virtio block and Ethernet drivers, HTTP client, updat
 
 The Ada implementation uses the signed component, manifest and disk formats from the [Rust reference revision](https://github.com/TheSumitChoudhary/stone-os/tree/871a2bfef218dd202f4013feda39da94a13fa822). Both implementations have downloaded and booted components produced by the other. The test suite keeps a signed reference fixture and its two public keys so this compatibility check runs without the old toolchain.
 
-## Path to the Razr Fold
+## Device support and reliability
 
-The hardware target is the US Motorola Razr Fold XT2651-2 (`blanc`). Stone OS currently runs in QEMU only. The existing Android-based RestlessOS installer and the owner's fold test belong to the separate [RestlessOS Razr Fold project](https://thesumitchoudhary.github.io/restlessos-blanc/).
+The US Motorola Razr Fold XT2651-2 (`blanc`) is the first planned phone port. Stone OS device support is qualified per board and model. The current tested target is QEMU `virt` with emulated Cortex-A53, Cortex-A57 and Cortex-A72 processors. The existing Android-based RestlessOS installer and the owner's fold test belong to the separate [RestlessOS Razr Fold project](https://thesumitchoudhary.github.io/restlessos-blanc/).
 
 The direct update client currently runs on emulated Ethernet. A production phone channel still needs hardware networking, protected signing roles, key rotation, freshness checks and trusted version storage. Restoring a whole older disk snapshot also restores its version history.
 
-Boot-critical updates will need a verified boot path and a health check that can return to a working kernel and userspace. The first hardware milestone is a recoverable native boot on the XT2651-2, followed by display, hinge, touch, storage, radio and power-management support.
+Boot-critical updates will need a verified boot path and a health check that can return to a working kernel and userspace. The first milestone for each hardware port is a recoverable native boot, followed by qualification of the input, display, storage, connectivity and power features that device provides. [Everyday device acceptance cases](docs/everyday-device-tests.md)
