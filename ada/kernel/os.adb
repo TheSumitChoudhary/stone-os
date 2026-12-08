@@ -79,7 +79,7 @@ package body OS is
       M                                          : Manifest;
       Active                                     : Natural := 3;
       Version                                    : U64     := 0;
-      Have                                       : Boolean := False;
+      Have, Conflicted                           : Boolean := False;
       function Error (S : String) return U64 is
       begin
          Console ("updates: ");
@@ -100,12 +100,25 @@ package body OS is
          if not Devices.Read_Sector (I, Raw) then
             return Error ("component slot read");
          end if;
-         if Installed (Raw, Release_Key, Test_Key) and then Number (Raw, 32, 8) >= Version then
-            Version  := Number (Raw, 32, 8);
-            Active   := I;
-            Selected := Raw;
+         if Installed (Raw, Release_Key, Test_Key) then
+            declare
+               Generation : constant U64 := Number (Raw, 32, 8);
+            begin
+               if Generation > Version then
+                  Version  := Generation;
+                  Active   := I;
+                  Selected := Raw;
+               elsif Generation = Version and then Raw /= Selected then
+                  Conflicted := True;
+               end if;
+            end;
          end if;
       end loop;
+      if Conflicted then
+         Console ("updates: conflicting approved components at generation ");
+         Num (Version);
+         Line ("");
+      end if;
       if Op = 1 then
          if not Devices.Read_Sector (1, Candidate) then
             return Error ("staged package read");
@@ -154,12 +167,17 @@ package body OS is
             then
                return Error ("component readback failed; check status before retrying");
             end if;
+            Conflicted := False;
             Selected := Readback;
             Version  := Number (Selected, 32, 8);
             Console ("updates: installed signed motd generation ");
             Num (Version);
             Line ("");
          end if;
+      end if;
+      -- Keep the conflicting version as the update floor until the checks above finish.
+      if Conflicted then
+         Version := 0;
       end if;
       Console ("active motd [");
       Num (Version);

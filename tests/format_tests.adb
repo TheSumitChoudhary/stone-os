@@ -122,4 +122,24 @@ begin
    Seal (Raw);
    pragma Assert (not Join (Raw, M, Release_Key, Test_Key, Bundle));
    Put_Line ("PASS boot binds both approvals to exact package");
+   declare
+      Previous, Candidate, Torn : Sector;
+   begin
+      pragma Assert (Encode (1, "Previous release", Raw));
+      Seal (Raw);
+      pragma Assert (Join (Raw, Approve (Raw, Test_Seed), Release_Key, Test_Key, Previous));
+      pragma Assert (Encode (2, (1 .. 160 => 'N'), Raw));
+      Seal (Raw);
+      pragma Assert (Join (Raw, Approve (Raw, Test_Seed), Release_Key, Test_Key, Candidate));
+      for Mask in U8 loop
+         Torn := Previous;
+         for Chunk in 0 .. 7 loop
+            if (Mask and (2 ** Chunk)) /= 0 then
+               Torn (64 * Chunk .. 64 * Chunk + 63) := Candidate (64 * Chunk .. 64 * Chunk + 63);
+            end if;
+         end loop;
+         pragma Assert (Installed (Torn, Release_Key, Test_Key) = (Torn = Previous or Torn = Candidate));
+      end loop;
+   end;
+   Put_Line ("PASS all 256 combinations of old and new 64-byte chunks in one update sector");
 end Format_Tests;

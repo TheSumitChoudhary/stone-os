@@ -70,6 +70,22 @@ class OnlineTests(unittest.TestCase):
                 self.assertEqual(requests, [MANIFEST_PATH])
                 self.assertEqual(self.disk.read_bytes(), self.blank)
 
+    def test_online_recovery_from_conflicting_approved_slots(self):
+        second = self.guest.stage(self.fixture, 7, "Another signed release")
+        before = self.blank[:1024] + self.bundle + second + self.blank[2048:]
+        self.disk.write_bytes(before)
+        lines, requests = self.get(self.good())
+        self.assertEqual(requests, [MANIFEST_PATH])
+        self.assertIn("updates: generation already active or older", lines)
+        self.assertIn("active motd [0]: Stone OS development", lines)
+        self.assertEqual(self.disk.read_bytes(), before)
+        next_bundle = self.guest.stage(self.fixture, 8, "Recovered")
+        manifest, raw = split_bundle(next_bundle)
+        lines, requests = self.get({MANIFEST_PATH: response(manifest), blob_path(raw): response(raw)})
+        self.assertEqual(requests, [MANIFEST_PATH, blob_path(raw)])
+        self.assertIn("updates: installed signed motd generation 8", lines)
+        self.assertIn("active motd [8]: Recovered", self.guest.boot(self.disk, network=False))
+
     def test_older_manifest_is_rejected_before_blob_download(self):
         self.get(self.good())
         before = self.disk.read_bytes()

@@ -136,7 +136,7 @@ class GuestTests(unittest.TestCase):
         self.install(2, "Second")
         new = self.guest.stage(self.disk, 3, "Third")
         before = self.disk.read_bytes()
-        for cut in [0, 1, 32, 33, 42, 43, 159, 447, 448, 449, 480, 511, 512]:
+        for cut in range(len(new) + 1):
             with self.subTest(bytes_written=cut):
                 torn = new[:cut] + first[cut:]
                 snapshot = sector(before, 2, torn)
@@ -214,6 +214,28 @@ class GuestTests(unittest.TestCase):
                 lines = self.shell(b"update staged\nupdate\nstatus\nshutdown\n", network=False)
                 self.assertEqual(lines.count("updates: unrecognized component disk"), 4)
                 self.assertEqual(self.disk.read_bytes(), unknown)
+
+    def test_conflicting_signed_slots_require_a_strictly_newer_release(self):
+        first = self.guest.stage(self.disk, 12, "First signed release")
+        second = self.guest.stage(self.disk, 12, "Different signed release")
+        for a, b in ((first, second), (second, first)):
+            with self.subTest(first=a[42:43]):
+                before = sector(sector(self.blank, 2, a), 3, b)
+                self.disk.write_bytes(before)
+                lines = self.shell(b"status\nshutdown\n")
+                self.assertIn("updates: conflicting approved components at generation 12", lines)
+                self.assertEqual(lines.count(DEFAULT), 2)
+                self.assertEqual(self.disk.read_bytes(), before)
+                self.guest.stage(self.disk, 12, "Equally new")
+                staged = self.disk.read_bytes()
+                self.assertIn(OLD, self.shell(b"update staged\nshutdown\n"))
+                self.assertEqual(self.disk.read_bytes(), staged)
+                self.install(13, "Resolved")
+                self.assertIn("active motd [13]: Resolved", self.shell())
+        self.disk.write_bytes(sector(sector(self.blank, 2, first), 3, first))
+        lines = self.shell()
+        self.assertIn("active motd [12]: First signed release", lines)
+        self.assertFalse(any("conflicting" in line for line in lines))
 
     def test_device_without_flush_preserves_the_last_approved_slot(self):
         self.install(1, "Stable")

@@ -72,7 +72,7 @@ Run `make test` on Linux. Each run generates temporary keys and starts QEMU with
 | Signed package format | All supported message lengths, minimum and maximum generations, canonical encoding, unknown signers, individually modified bytes across a 512-byte record |
 | Release tool | Concurrent and interrupted key creation, existing outputs, malformed inputs, staging writes limited to the candidate sector |
 | Kernel and shell | User-mode startup, a protected kernel page, shell editing, long commands, read-only disks and unrecognized disk headers |
-| Updates and recovery | Sixteen successive updates, replay rejection, torn writes at thirteen byte boundaries, loss of both slots, forced emulator termination after an acknowledged update, recovery on cold boot |
+| Updates and recovery | Sixteen successive updates, replay rejection, torn writes at all 513 byte boundaries in an update sector, loss of both slots, forced emulator termination after an acknowledged update, recovery on cold boot |
 | Everyday use | First-boot help, typing and cancellation, operation without a network adapter, two live updates in one session and ten offline cold boots. A signed update runs on three emulated CPU and memory configurations. |
 | Release qualification | Successful candidates are signed with the selected development key. A candidate rejected by the guest produces no release package. |
 

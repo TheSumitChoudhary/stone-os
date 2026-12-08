@@ -27,7 +27,8 @@ With one authorized USB device and Android platform tools on the host, `make pho
 | Firmware input | Truncation, oversized fields, overlapping sections, unknown tokens, conflicting compatibility entries and child-only matches have regression coverage. Seeded mutations exercise the bounds-checked Ada decoder. |
 | Image identity | The packaging tool rejects an incorrect reference format and detects changes to the container header, payload or padding. An existing output is preserved. |
 | Phone identity | Wrong models, adjacent SKUs, missing fields, unknown slots and contradictory trust properties produce a failed identification. |
-| Storage durability | Missing flush support prevents any candidate write. Injected write, flush and readback errors never acknowledge an unconfirmed update. A cold boot revalidates the stored components. If a write reached disk before an I/O error, either the previous or the complete approved update can survive. |
+| Conflicting approvals | If two different approved components share the highest generation on disk, the shell uses the built-in message. An equal-generation offer cannot write either slot. A higher approved generation repairs the conflict online or offline. |
+| Storage durability | Missing flush support prevents any candidate write. Injected write, flush and readback errors never acknowledge an unconfirmed update. The cold-boot and retry test covers all 513 byte boundaries for a torn sector. A separate Ada test checks all 256 combinations of old and new 64-byte chunks. If a write reached disk before an I/O error, either the previous or the complete approved update can survive. |
 
 For the first Razr bring-up run, the Ada packager produced a byte-for-byte match with AOSP mkbootimg v4, and the AOSP unpacker recovered the original Image. The diagnostic also ran in QEMU hosted on a physical XT2651-2. With the factory vendor DTB it reported Qualcomm Alor at EL2. Android remained the host throughout that run.
 
