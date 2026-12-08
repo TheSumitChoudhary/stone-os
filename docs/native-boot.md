@@ -1,20 +1,33 @@
 # Native phone bring-up
 
-The Razr Fold XT2651-2 is a planned port. The first diagnostic tests the handoff from an AArch64 bootloader into Ada. It accepts a firmware device tree in register x0, identifies the root hardware family, records the result in RAM and waits. It has no display, storage, networking or phone drivers. A complete phone boot still requires an observable hardware result and a tested return to the previously working OS.
+Stone OS boots a single AArch64 Image containing the kernel and the Ada shell. On the Razr Fold XT2651-2 port it selects the Qualcomm GENI debug UART from the firmware device tree. The connected handset exposes that same UART node under Android. An actual Stone OS boot on the handset remains unverified.
 
-## Build and inspect
+## Kernel image
 
-Use the Linux build dependencies in the project README. From the repository root run:
+Use the Linux build dependencies in the project README. From the repository root run
 
 ```sh
-make boot-probe
-target/boot-host/stone-probe-image check target/boot-probe/Image target/boot-probe/probe-boot-v4.img
+make native-image
+target/boot-host/stone-boot-image check target/ada-guest/Image target/ada-guest/stone-boot-v4.img
+make run
 make test
 ```
 
+`make run` boots the self-contained Image on QEMU. The additional Android v4 file contains that Image with an empty ramdisk and no vendor signature. It is a board development artifact. There is no general-use Razr installation release.
+
+At firmware entry, Stone OS accepts EL1 or EL2 and constructs the memory mappings for the load address. The kernel maps four privileged device pages for the Motorola firmware's serial port. The shell runs at EL0 with separate code and data permissions. Its serial input and output go through kernel calls. The driver requires firmware-configured clocks, pins and FIFO mode. Unsupported console descriptions stop before peripheral access. The phone path offers no storage or network service yet.
+
+The factory tree describes PSCI 1.0 over SMC at `/soc/psci`. On this path the shell's `shutdown` command requests firmware power-off. If the tree supplies no supported power-off interface, Stone OS reports that the CPU has halted and waits.
+
+The test suite runs the same Image at a different physical address. The Qualcomm serial test models only register reads and writes. The processor runs the kernel, page tables, user shell and exception handlers, and QEMU handles the power-off call. Additional tests exercise incompatible firmware, busy hardware, transmit timeouts, FIFO lengths, faults and user memory isolation. The phone still needs an authorized native boot, a captured hardware result and a verified return to its working system.
+
+## RAM handoff diagnostic
+
+The smaller diagnostic identifies the root hardware family, records the result in RAM and waits. Build it separately with `make boot-probe`. Check its package with `target/boot-host/stone-probe-image check target/boot-probe/Image target/boot-probe/probe-boot-v4.img`.
+
 The build produces a relocatable raw AArch64 Image and a kernel-only Android boot header v4 container. The checker compares the entire container against the specified reference Image, including the kernel bytes, zero padding and empty ramdisk. These are unsigned diagnostic artifacts. This comparison verifies packaging. It supplies no authentication, SKU authorization or permission to install an image.
 
-For a device tree extracted from a vendor image, run `target/boot-host/stone-dtb BOARD.dtb`. The Razr reference vendor tree identifies its SoC family as `qcom,alor`. A family identifier alone cannot distinguish a Razr from other models using the same chip. The probe performs no peripheral access for any classification. Its inputs assume the bootloader supplies accessible RAM containing the DTB as specified by the [AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html).
+For a device tree extracted from a vendor image, use `target/boot-host/stone-dtb BOARD.dtb` for the family or `target/boot-host/stone-dtb --board BOARD.dtb` for the kernel board profile. The Razr reference vendor tree identifies its SoC family as `qcom,alor`. A family identifier alone cannot distinguish a Razr from other models using the same chip. The probe performs no peripheral access for any classification. Its inputs assume the bootloader supplies accessible RAM containing the DTB as specified by the [AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html).
 
 With one authorized USB device and Android platform tools on the host, `make phone-check` reads seven Android properties. It reports the device, SKU, platform, active slot and boot trust indicators. The command performs no reboot or partition writes. A zero exit means the expected identity and a consistent Android-reported trust state were observed. It does not qualify a phone for installation. The bootloader itself must be checked separately before a hardware trial.
 

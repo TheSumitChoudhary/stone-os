@@ -24,12 +24,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build the guest and qualify a development update
         run: |
-          make build
+          make native-image
           python3 tools/test_guest.py --promote 'Welcome to Stone OS' --generation 1 \
             --signing-key work/keys/dev.secret --test-key work/qa/dev.secret \
             --out work/motd-1.stone --feed work/feed
       - name: Download from the published feed and cold boot offline
         run: |
           guest=target/ada-guest
-          python3 tools/dev_feed.py check work/feed "$guest/stone-kernel" "$guest/stone-init" \
+          python3 tools/dev_feed.py check work/feed "$guest/Image" - \
             work/components.img 1 'Welcome to Stone OS'

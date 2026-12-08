@@ -1,6 +1,10 @@
 .section .text.boot,"ax"
 .global _start
 _start:
+    mov x19, #0
+    mov x20, #0x40000000
+.global stone_kernel_start
+stone_kernel_start:
     msr daifset, #15
     ldr x0, =__stack_top
     mov sp, x0
@@ -15,6 +19,8 @@ _start:
     ldr x0, =vectors
     msr vbar_el1, x0
     isb
+    mov x0, x19
+    mov x1, x20
     bl kmain
 3:  wfe
     b 3b

@@ -25,7 +25,7 @@ build: publisher guest-deps
 	test -f "$(WORK)/components.img" || $(PUBLISHER) disk "$(WORK)/components.img"
 
 run: build
-	tools/run-guest $(GUEST)/stone-kernel $(GUEST)/stone-init "$(WORK)/components.img"
+	tools/run-guest $(GUEST)/Image - "$(WORK)/components.img"
 
 test-format: publisher
 	mkdir -p target/format-tests
@@ -46,11 +46,11 @@ PROBE_ADA = $(PROBE_FLAGS) -gnat2022 -gnatec=$(CURDIR)/ada/config/guest.adc -I$(
 .PHONY: boot-probe
 boot-probe: $(PROBE)/probe-boot-v4.img target/boot-host/stone-dtb target/boot-host/stone-phone-check
 
-target/boot-host/stone-dtb: ada/boot/stone_dtb.adb ada/boot/boot_trees.ads ada/boot/boot_trees.adb
+target/boot-host/stone-dtb: $(wildcard ada/boot/native_boards.*) ada/boot/stone_dtb.adb ada/boot/boot_trees.ads ada/boot/boot_trees.adb
 	mkdir -p $(@D)
 	cd $(@D) && $(ADA_GNATMAKE) -q -gnat2022 -gnata -O2 -I../../ada/boot ../../ada/boot/stone_dtb.adb -o stone-dtb
 
-$(PROBE)/Image: $(wildcard ada/boot/probe* ada/boot/boot_trees.*) ada/arch/memory.S ada/config/guest.adc
+$(PROBE)/Image: $(wildcard ada/boot/probe* ada/boot/boot_trees.* ada/boot/firmware_result.*) ada/arch/memory.S ada/config/guest.adc
 	mkdir -p $(@D)
 	cd $(@D) && $(AARCH64_CC) $(PROBE_ADA) -c ../../ada/boot/boot_trees.adb
 	cd $(@D) && $(AARCH64_CC) $(PROBE_ADA) -c ../../ada/boot/probe_main.adb
@@ -86,3 +86,21 @@ test-boot-trees: target/boot-host/boot-tree-tests
 target/boot-host/boot-tree-tests: tests/boot_tree_tests.adb ada/boot/boot_trees.ads ada/boot/boot_trees.adb
 	mkdir -p target/boot-tree-tests $(@D)
 	cd target/boot-tree-tests && $(ADA_GNATMAKE) -q -gnat2022 -gnata -O2 -I../../ada/boot ../../tests/boot_tree_tests.adb -o ../boot-host/boot-tree-tests
+
+.PHONY: native-image
+native-image: build target/boot-host/stone-boot-image
+	@set -eu; tmp=$$(mktemp -d "$(GUEST)/package.XXXXXX"); trap 'rm -rf "$$tmp"' EXIT; \
+		target/boot-host/stone-boot-image pack "$(GUEST)/Image" "$$tmp/boot.img"; \
+		target/boot-host/stone-boot-image check "$(GUEST)/Image" "$$tmp/boot.img"; \
+		mv "$$tmp/boot.img" "$(GUEST)/stone-boot-v4.img"
+
+target/boot-host/stone-boot-image: target/boot-host/stone-probe-image
+	ln -sfn stone-probe-image $@
+
+.PHONY: test-native-drivers
+test-native-drivers: target/native-tests/native-driver-tests
+	$<
+
+target/native-tests/native-driver-tests: tests/native_driver_tests.adb $(wildcard ada/kernel/geni_uart.* ada/boot/native_memory.* ada/boot/native_boards.ads)
+	mkdir -p $(@D)
+	cd $(@D) && $(ADA_GNATMAKE) -q -gnat2022 -gnata -O2 -I../../ada/kernel -I../../ada/boot ../../tests/native_driver_tests.adb -o native-driver-tests

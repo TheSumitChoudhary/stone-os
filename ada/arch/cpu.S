@@ -20,9 +20,13 @@ stone_write32: str w1,[x0]; ret
 stone_barrier: dmb sy; ret
 .global stone_shutdown
 stone_shutdown:
+    mov x1,x0
     movz x0,#8
     movk x0,#0x8400,lsl #16
+    cbnz x1,2f
     hvc #0
+    b 1f
+2:  smc #0
 1:  wfe
     b 1b
 .global stone_el,stone_esr,stone_spsr,stone_far,stone_elr

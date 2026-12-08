@@ -41,18 +41,28 @@ package body OS is
       Convention    => C,
       External_Name => "stone_enter_user",
       No_Return;
-   Seen : Boolean := False;
-   procedure Main is
+   Seen, Reporting_Fault : Boolean := False;
+   procedure Park with Import, Convention => C, External_Name => "stone_native_park", No_Return;
+   procedure Main (Profile, RAM : U64) is
    begin
-      Console ("Stone OS | AArch64 QEMU virt | Ada kernel EL");
+      Board.Initialize (Profile, RAM);
+      if Phone_Port then
+         Console ("Stone OS | Qualcomm Alor | Ada kernel EL");
+      else
+         Console ("Stone OS | AArch64 QEMU virt | Ada kernel EL");
+      end if;
       Num (EL / 4);
       Line ("");
       if EL /= 4 then
          Stop;
       end if;
-      MMU;
-      Devices.Initialize;
-      Network.Initialize;
+      if Profile = 0 then
+         MMU;
+      end if;
+      if not Phone_Port then
+         Devices.Initialize;
+         Network.Initialize;
+      end if;
       Enter_User;
    end Main;
    procedure Panic is
@@ -63,6 +73,10 @@ package body OS is
    procedure Fault is
       E : constant U64 := ESR;
    begin
+      if Reporting_Fault or else not Console_Ready then
+         Park;
+      end if;
+      Reporting_Fault := True;
       Console ("FAULT ec=0x");
       Num (Shift_Right (E, 26), 16);
       Console (" status=0x");
@@ -87,6 +101,9 @@ package body OS is
          return 1;
       end Error;
    begin
+      if Phone_Port then
+         return Error ("component storage unavailable on this board");
+      end if;
       if Release_Key = Test_Key then
          return Error ("release and test keys must differ");
       end if;
@@ -210,13 +227,14 @@ package body OS is
          when 1 | 4 | 5 =>
             return Update (Op, Value);
          when 2 =>
-            Line ("kernel: shutdown");
+            if Park_On_Halt then
+               Line ("kernel: halted");
+            else
+               Line ("kernel: shutdown");
+            end if;
             Stop;
          when 3 =>
-            while (Read32 (16#0900_0018#) and 16) /= 0 loop
-               null;
-            end loop;
-            return U64 (Read32 (16#0900_0000#) and 255);
+            return Input;
          when others =>
             return U64'Last;
       end case;

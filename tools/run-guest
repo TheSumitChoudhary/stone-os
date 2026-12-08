@@ -4,7 +4,7 @@ mode=off
 if [ "$#" -eq 4 ] && [ "$4" = "--read-only" ]; then
     mode=on
 elif [ "$#" -ne 3 ]; then
-    echo "Usage: run-guest KERNEL.elf INIT.elf COMPONENT-DISK [--read-only]" >&2
+    echo "Usage: run-guest KERNEL INIT.elf|- COMPONENT-DISK [--read-only]" >&2
     exit 2
 fi
 # The disk must be an explicit regular file, never a host block device.
@@ -39,8 +39,11 @@ case "${STONE_QEMU_DISK_FAULT:-none}" in
         ;;
     *) echo "Unknown disk error profile" >&2; exit 2 ;;
 esac
+if [ "$init_file" != "-" ]; then
+    set -- -device "loader,file=$init_file" "$@"
+fi
 exec qemu-system-aarch64 -nodefaults -display none -monitor none -serial stdio \
     -global virtio-mmio.force-legacy=false -machine virt,virtualization=off,secure=off -cpu "${STONE_QEMU_CPU:-cortex-a57}" -smp 1 -m "${STONE_QEMU_MEMORY:-128M}" \
-    -kernel "$kernel" -device "loader,file=$init_file" -drive "if=none,id=store,format=raw,readonly=$mode,rerror=report,werror=report,$backend" \
+    -kernel "$kernel" -drive "if=none,id=store,format=raw,readonly=$mode,rerror=report,werror=report,$backend" \
     -device virtio-blk-device,drive=store \
     "$@"

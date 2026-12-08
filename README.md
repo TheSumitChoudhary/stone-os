@@ -1,6 +1,6 @@
 # Stone OS
 
-Stone OS is a native Ada operating system intended for multiple devices. We chose Ada because we treat device reliability as mission-critical. Our first release checks focus on preserving a working system through updates, interruptions and recovery. The first implementation runs on an AArch64 virtual board in QEMU. It boots an Ada kernel, starts a separate Ada shell in user mode, and downloads tested, signed components from inside that shell.
+Stone OS is a native Ada operating system intended for multiple devices. We chose Ada because we treat device reliability as mission-critical. Our first release checks focus on preserving a working system through updates, interruptions and recovery. A single AArch64 boot image contains the Ada kernel and its user-mode shell. On QEMU the shell downloads tested, signed components. The Motorola Razr Fold port uses the same kernel and shell and adds a Qualcomm serial driver. A native boot on the handset is still unverified.
 
 The first updatable component is the message printed at startup. It is small enough to follow the whole release process, from testing a candidate to recovering the previous version after a damaged write.
 
@@ -8,7 +8,7 @@ The first updatable component is the message printed at startup. It is small eno
 
 The planned phone installation includes only the essentials and one marketplace app. You should be able to set up and unlock the phone, make and receive calls, manage contacts, send and receive texts, connect to a network, use accessibility settings, and update or recover the system.
 
-Developers will be able to upload their apps to the marketplace. Users will choose which apps to install, update or remove. Marketplace uploads will have no authority to replace an OS component. The marketplace and phone interface are planned features. The runnable prototype currently provides the serial shell and signed startup-message updates.
+Developers will be able to upload their apps to the marketplace. Users will choose which apps to install, update or remove. Marketplace uploads will have no authority to replace an OS component. The marketplace and phone interface are planned features. The current build provides the serial shell and signed startup-message updates on QEMU.
 
 Our language rule is to write Stone OS and its tools in Ada wherever technically possible. This includes the planned marketplace app and developer upload service. We intend to use SPARK to prove critical rules such as requiring both release and test signatures before the updater can write a component to storage. The [implementation details](#implementation) identify the code that still uses other languages.
 
@@ -61,7 +61,7 @@ The release key signs the component and its manifest description. The promotion 
 
 The guest pins both public keys and requires different signers. It checks both signatures before requesting the component, verifies the digest and package signature on arrival, and rechecks the stored approvals at boot. The test signature is a statement from the holder of the test key. In this local development setup the builder holds both private keys. Serve only `work/feed` and keep `work/keys` and `work/qa` private.
 
-Disks from the earlier single-signature prototype retain their layout. The updated kernel uses the built-in message until it finds a component with both approvals. `update staged` accepts an offline qualified bundle under the same policy.
+Disks created before dual signing retain their layout. The updated kernel uses the built-in message until it finds a component with both approvals. `update staged` accepts an offline qualified bundle under the same policy.
 
 ## Run the tests
 
@@ -86,10 +86,10 @@ The Ada implementation uses the signed component, manifest and disk formats from
 
 ## Device support and reliability
 
-The US Motorola Razr Fold XT2651-2 (`blanc`) is the first planned phone port. Stone OS device support is qualified per board and model. The current tested target is QEMU `virt` with emulated Cortex-A53, Cortex-A57 and Cortex-A72 processors. The existing Android-based RestlessOS installer and the owner's fold test belong to the separate [RestlessOS Razr Fold project](https://thesumitchoudhary.github.io/restlessos-blanc/).
+The US Motorola Razr Fold XT2651-2 (`blanc`) is the first phone port in development. Stone OS device support is qualified per board and model. The current tested target is QEMU `virt` with emulated Cortex-A53, Cortex-A57 and Cortex-A72 processors. The existing Android-based RestlessOS installer and the owner's fold test belong to the separate [RestlessOS Razr Fold project](https://thesumitchoudhary.github.io/restlessos-blanc/).
 
 The direct update client currently runs on emulated Ethernet. A production phone channel still needs hardware networking, protected signing roles, key rotation, freshness checks and trusted version storage. Restoring a whole older disk snapshot also restores its version history.
 
-A native boot diagnostic now enters Ada through the standard AArch64 boot protocol and identifies the firmware device tree. It runs in emulation and has a kernel-only Android v4 test package. The Razr still needs a physical native boot and recovery trial. [Build and test the boot diagnostic](docs/native-boot.md)
+Build the kernel and its embedded userspace with `make native-image`. With the Razr factory device tree, the kernel selects the Qualcomm console and firmware power-off service. An automated test boots the image at a second physical address, exercises the serial driver with modeled registers, runs shell commands and powers off through emulated firmware. Physical boot, recovery and everyday phone functions still need handset testing. [Native image and hardware coverage](docs/native-boot.md)
 
 Boot-critical updates will need a verified boot path and a health check that can return to a working kernel and userspace. The first milestone for each hardware port is a recoverable native boot, followed by qualification of the input, display, storage, connectivity and power features that device provides. [Everyday device acceptance cases](docs/everyday-device-tests.md)

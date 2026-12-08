@@ -1,6 +1,6 @@
 with Stone_Types; use Stone_Types;
 package OS is
-   procedure Main with
+   procedure Main (Profile, RAM : U64) with
       Export,
       Convention    => C,
       External_Name => "kmain",

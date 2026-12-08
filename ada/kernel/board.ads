@@ -16,13 +16,15 @@ package Board is
       Import,
       Convention    => C,
       External_Name => "stone_write32";
+   procedure Initialize (Profile, RAM : U64);
+   function Phone_Port return Boolean;
+   function Park_On_Halt return Boolean;
+   function Console_Ready return Boolean;
+   function Input return U64;
    procedure Console (Text : String);
    procedure Line (Text : String);
    procedure Num (N : U64; Base : Positive := 10);
    procedure Stop with
-      Import,
-      Convention    => C,
-      External_Name => "stone_shutdown",
       No_Return;
    function Physical (A : Address) return U64;
 end Board;

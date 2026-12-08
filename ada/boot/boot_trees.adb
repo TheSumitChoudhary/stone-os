@@ -1,6 +1,6 @@
 with Interfaces; use Interfaces;
 package body Boot_Trees is
-   function Inspect (Data : Blob) return Identity is
+   function Walk (Data : Blob; Path, Name : String; View : out Property_View) return Identity is
       B : Blob renames Data;
       function Word
         (P : Natural) return Unsigned_32 is
@@ -31,9 +31,12 @@ package body Boot_Trees is
       type Natural_Offsets is array (Positive range <>) of Natural;
       Total, Nodes, Names, Reserves, Names_End, Nodes_End        : Natural;
       Pos, Depth, Length, Key, Last, First                       : Natural;
+      Matched_Depth, Consumed                                    : Natural := 0;
+      Node_Seen                                                  : Boolean := False;
       Token                                                      : Unsigned_32;
       Root_Seen, Have_Compatible, Qemu, Alor, Properties_Allowed : Boolean := False;
    begin
+      View := (others => <>);
       if B'First /= 0
         or else B'Length < 40
         or else Word (0) /= 16#D00D_FEED#
@@ -88,6 +91,34 @@ package body Boot_Trees is
                then
                   return Invalid_Tree;
                end if;
+               for I in Pos .. Last - 1 loop
+                  if B (I) = Character'Pos ('/') then
+                     return Invalid_Tree;
+                  end if;
+               end loop;
+               if Path'Length > 0 and then Depth = Matched_Depth then
+                  if Depth = 0 then
+                     Matched_Depth := 1;
+                  elsif Consumed + 1 + Last - Pos <= Path'Length
+                    and then Path (Path'First + Consumed) = '/'
+                    and then Equal
+                      (Pos,
+                       Last - Pos,
+                       Path (Path'First + Consumed + 1 .. Path'First + Consumed + Last - Pos))
+                    and then
+                    (Consumed + 1 + Last - Pos = Path'Length
+                     or else Path (Path'First + Consumed + 1 + Last - Pos) = '/')
+                  then
+                     Matched_Depth := Depth + 1;
+                     Consumed      := Consumed + 1 + Last - Pos;
+                  end if;
+                  if Matched_Depth = Depth + 1
+                    and then (Consumed = Path'Length or else (Depth = 0 and then Path = "/"))
+                  then
+                     View.Ambiguous := View.Ambiguous or Node_Seen;
+                     Node_Seen      := True;
+                  end if;
+               end if;
                Root_Seen          := True;
                Properties_Allowed := True;
                Depth              := Depth + 1;
@@ -95,6 +126,13 @@ package body Boot_Trees is
             when 2 => -- FDT_END_NODE
                if Depth = 0 then
                   return Invalid_Tree;
+               end if;
+               if Matched_Depth = Depth then
+                  Matched_Depth := Matched_Depth - 1;
+                  while Consumed > 0 loop
+                     Consumed := Consumed - 1;
+                     exit when Path (Path'First + Consumed) = '/';
+                  end loop;
                end if;
                Depth              := Depth - 1;
                Properties_Allowed := False;
@@ -111,9 +149,17 @@ package body Boot_Trees is
                Key    := Names + Natural (Word (Pos + 4));
                Pos    := Pos + 8;
                -- A valid property name is nonempty and terminated in the names block.
-               -- Only the root compatible key is consumed by this classifier.
                if B (Key) = 0 or else B (Names_End - 1) /= 0 then
                   return Invalid_Tree;
+               end if;
+               if Depth = Matched_Depth
+                 and then Name'Length > 0
+                 and then (Consumed = Path'Length or else (Depth = 1 and then Path = "/"))
+                 and then Name'Length < Names_End - Key
+                 and then B (Key + Name'Length) = 0
+                 and then Equal (Key, Name'Length, Name)
+               then
+                  View := (True, View.Ambiguous or View.Found, Pos, Length);
                end if;
                if Depth = 1
                  and then Key + 11 <= Names_End
@@ -157,5 +203,20 @@ package body Boot_Trees is
          end case;
       end loop;
       return Invalid_Tree;
+   end Walk;
+
+   function Inspect (Data : Blob) return Identity is
+      Unused : Property_View;
+   begin
+      return Walk (Data, "", "", Unused);
    end Inspect;
+
+   function Property (Data : Blob; Path, Name : String) return Property_View is
+      View : Property_View;
+   begin
+      if Walk (Data, Path, Name, View) = Invalid_Tree then
+         return (Found => False, Ambiguous => True, others => 0);
+      end if;
+      return View;
+   end Property;
 end Boot_Trees;

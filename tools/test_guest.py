@@ -8,6 +8,7 @@ import unittest
 
 from guest_console import ROOT, boot
 from test_boot import BootTests
+from test_native import NativeTests
 from test_network import OnlineTests
 from test_usability import UsabilityTests
 from update_feed import network_trial, publish, split_bundle
@@ -38,7 +39,7 @@ class Guest:
         self.probe = target / "isolation-init"
 
     def boot(self, disk, commands=b"shutdown\n", **kwargs):
-        return boot(self.kernel, self.init, disk, commands, **kwargs)
+        return boot(self.kernel.with_name("Image"), "-", disk, commands, **kwargs)
 
     def stage(self, disk, generation, text, keys=None):
         with tempfile.TemporaryDirectory(dir=disk.parent) as name:
@@ -344,14 +345,15 @@ def main():
     options = [args.promote, args.generation, args.signing_key, args.test_key, args.out]
     if (args.feed or any(x is not None for x in options)) and not all(x is not None for x in options):
         parser.error("promotion requires --promote, --generation, --signing-key, --test-key and --out")
-    run("make", "publisher", "test-format", "guest-deps", "boot-probe", "test-boot-trees")
+    run("make", "publisher", "test-format", "guest-deps", "boot-probe", "test-boot-trees", "test-native-drivers", "target/boot-host/stone-boot-image")
     with tempfile.TemporaryDirectory(prefix="stone-qa-") as name:
         work = Path(name)
         GuestTests.guest = Guest(work)
+        NativeTests.image = GuestTests.guest.kernel.with_name("Image")
         OnlineTests.guest = GuestTests.guest
         UsabilityTests.guest = GuestTests.guest
         suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                                   for cls in (PublisherTests, GuestTests, OnlineTests, UsabilityTests, BootTests))
+                                   for cls in (PublisherTests, GuestTests, OnlineTests, UsabilityTests, BootTests, NativeTests))
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)
         if args.promote is not None:
