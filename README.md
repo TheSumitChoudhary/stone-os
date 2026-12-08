@@ -4,6 +4,14 @@ Stone OS is a native Ada operating system intended for multiple devices. We chos
 
 The first updatable component is the message printed at startup. It is small enough to follow the whole release process, from testing a candidate to recovering the previous version after a damaged write.
 
+## What ships on a phone
+
+The planned phone installation includes only the essentials and one marketplace app. You should be able to set up and unlock the phone, make and receive calls, manage contacts, send and receive texts, connect to a network, use accessibility settings, and update or recover the system.
+
+Developers will be able to upload their apps to the marketplace. Users will choose which apps to install, update or remove. Marketplace uploads will have no authority to replace an OS component. The marketplace and phone interface are planned features. The runnable prototype currently provides the serial shell and signed startup-message updates.
+
+Our language rule is to write Stone OS and its tools in Ada wherever technically possible. This includes the planned marketplace app and developer upload service. We intend to use SPARK to prove critical rules such as requiring both release and test signatures before the updater can write a component to storage. The [implementation details](#implementation) identify the code that still uses other languages.
+
 ## Boot it
 
 On x86-64 Ubuntu 24.04, install the native and AArch64 Ada compilers, development headers and emulator.
