@@ -13,12 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def boot(kernel, init, disk, commands=b"shutdown\n", *, readonly=False, kill_after=None,
-         fault=None, timeout=20, cpu=None, memory=None, network=True):
+         fault=None, timeout=20, cpu=None, memory=None, network=True, disk_cache=None, disk_fault=None):
     args = [ROOT / "tools/run-guest", kernel, init, disk]
     if readonly:
         args.append("--read-only")
     env = dict(os.environ)
-    for key, value in [("STONE_QEMU_CPU", cpu), ("STONE_QEMU_MEMORY", memory)]:
+    for key, value in [("STONE_QEMU_CPU", cpu), ("STONE_QEMU_MEMORY", memory),
+                       ("STONE_QEMU_DISK_CACHE", disk_cache), ("STONE_QEMU_DISK_FAULT", disk_fault)]:
         if value is not None:
             env[key] = value
     if not network:

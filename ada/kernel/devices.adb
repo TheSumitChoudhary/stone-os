@@ -217,6 +217,7 @@ package body Devices is
       Data_Buffer := Data;
       return Block_IO (1, Index);
    end Write_Sector;
+   function Supports_Flush return Boolean is (Has_Disk and then Can_Flush);
    function Flush return Boolean is (Can_Flush and then Block_IO (4, 0));
    function Receive (Data : out Bytes) return Natural is
       N   : U32;

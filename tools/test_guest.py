@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from guest_console import ROOT, boot
+from test_boot import BootTests
 from test_network import OnlineTests
 from test_usability import UsabilityTests
 from update_feed import network_trial, publish, split_bundle
@@ -203,6 +204,53 @@ class GuestTests(unittest.TestCase):
         boot(self.guest.kernel, self.guest.probe, self.disk, b"",
              fault="FAULT ec=0x24 status=0xe addr=0x40080000")
 
+    def test_unrecognized_header_extension_preserves_disk_on_all_update_paths(self):
+        self.guest.stage(self.disk, 3, "Staged")
+        good = self.disk.read_bytes()
+        for offset in (16, 255, 511):
+            with self.subTest(offset=offset):
+                unknown = good[:offset] + b"?" + good[offset+1:]
+                self.disk.write_bytes(unknown)
+                lines = self.shell(b"update staged\nupdate\nstatus\nshutdown\n", network=False)
+                self.assertEqual(lines.count("updates: unrecognized component disk"), 4)
+                self.assertEqual(self.disk.read_bytes(), unknown)
+
+    def test_device_without_flush_preserves_the_last_approved_slot(self):
+        self.install(1, "Stable")
+        self.guest.stage(self.disk, 2, "Candidate")
+        before = self.disk.read_bytes()
+        lines = self.shell(b"update staged\nstatus\nshutdown\n", disk_cache="writethrough")
+        self.assertEqual(self.disk.read_bytes(), before)
+        self.assertIn("updates: storage flush unavailable", lines)
+        self.assertEqual(lines.count("active motd [1]: Stable"), 2)
+        self.assertIn("active motd [1]: Stable", self.shell())
+        self.assertIn(INSTALL + "2", self.shell(b"update staged\nshutdown\n"))
+
+    def test_io_error_never_acknowledges_an_unconfirmed_update(self):
+        self.install(1, "Previous")
+        self.guest.stage(self.disk, 2, "Next")
+        previous = self.disk.read_bytes()
+        for fault, message in [("write", "component write"), ("flush", "component flush"),
+                               ("readback", "component readback")]:
+            with self.subTest(fault=fault):
+                self.disk.write_bytes(previous)
+                lines = self.shell(b"update staged\nshutdown\n", disk_fault=fault)
+                self.assertTrue(any(line.startswith("updates: " + message) for line in lines), lines)
+                self.assertNotIn(INSTALL + "2", lines)
+                after = self.disk.read_bytes()
+                self.assertEqual(after[:1536], previous[:1536])
+                self.assertEqual(after[2048:], previous[2048:])
+                if fault == "write":
+                    self.assertEqual(after, previous)
+                # A write can reach disk even if its flush or readback fails. Both
+                # permitted outcomes must boot a verified component and allow retry.
+                recovered = self.shell(b"status\nupdate staged\nshutdown\n")
+                boot_messages = [x for x in recovered if x.startswith("active motd [")]
+                self.assertIn(boot_messages[0], ("active motd [1]: Previous", "active motd [2]: Next"))
+                self.assertEqual(boot_messages[0], boot_messages[1])
+                self.assertIn("active motd [2]: Next", recovered)
+                self.assertIn("active motd [2]: Next", self.shell())
+
     def test_disk_and_init_paths_with_spaces_and_commas(self):
         disk = self.disk.with_name("Razr, Fold.img")
         self.disk.rename(disk)
@@ -274,14 +322,14 @@ def main():
     options = [args.promote, args.generation, args.signing_key, args.test_key, args.out]
     if (args.feed or any(x is not None for x in options)) and not all(x is not None for x in options):
         parser.error("promotion requires --promote, --generation, --signing-key, --test-key and --out")
-    run("make", "publisher", "test-format", "guest-deps")
+    run("make", "publisher", "test-format", "guest-deps", "boot-probe", "test-boot-trees")
     with tempfile.TemporaryDirectory(prefix="stone-qa-") as name:
         work = Path(name)
         GuestTests.guest = Guest(work)
         OnlineTests.guest = GuestTests.guest
         UsabilityTests.guest = GuestTests.guest
         suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                                   for cls in (PublisherTests, GuestTests, OnlineTests, UsabilityTests))
+                                   for cls in (PublisherTests, GuestTests, OnlineTests, UsabilityTests, BootTests))
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)
         if args.promote is not None:

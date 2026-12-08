@@ -180,7 +180,7 @@ begin
       begin
          Check_File (F, 4096);
          Read_Into (F, Header);
-         Require (Matches (Header, 0, Disk_Magic), "unrecognized disk");
+         Require (Valid_Disk_Header (Header), "unrecognized disk");
          Write_All (F, Raw);
          Close (F);
       end;

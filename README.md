@@ -90,4 +90,6 @@ The US Motorola Razr Fold XT2651-2 (`blanc`) is the first planned phone port. St
 
 The direct update client currently runs on emulated Ethernet. A production phone channel still needs hardware networking, protected signing roles, key rotation, freshness checks and trusted version storage. Restoring a whole older disk snapshot also restores its version history.
 
+A native boot diagnostic now enters Ada through the standard AArch64 boot protocol and identifies the firmware device tree. It runs in emulation and has a kernel-only Android v4 test package. The Razr still needs a physical native boot and recovery trial. [Build and test the boot diagnostic](docs/native-boot.md)
+
 Boot-critical updates will need a verified boot path and a health check that can return to a working kernel and userspace. The first milestone for each hardware port is a recoverable native boot, followed by qualification of the input, display, storage, connectivity and power features that device provides. [Everyday device acceptance cases](docs/everyday-device-tests.md)

@@ -4,6 +4,7 @@ package Components is
    Note_End        : constant        := 136;
    Approval_Offset : constant        := 208;
    Disk_Magic      : constant String := "STONEOS-MOTD-V1" & ASCII.NUL;
+   function Valid_Disk_Header (Header : Sector) return Boolean;
    function Encode (Generation : U64; Text : String; Raw : out Sector) return Boolean;
    function Raw_Valid (Raw : Sector; Release_Key : Key) return Boolean;
    subtype Description is Bytes (0 .. 71);

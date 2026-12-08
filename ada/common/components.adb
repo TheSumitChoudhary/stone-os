@@ -14,6 +14,9 @@ package body Components is
       Import,
       Convention    => C,
       External_Name => "crypto_hash_sha256";
+   function Valid_Disk_Header (Header : Sector) return Boolean is
+     (Matches (Header, 0, Disk_Magic)
+      and then Header (Disk_Magic'Length .. Header'Last) = (Disk_Magic'Length .. Header'Last => 0));
    function Encode (Generation : U64; Text : String; Raw : out Sector) return Boolean is
    begin
       Raw := (others => 0);

@@ -41,4 +41,14 @@ The following cases are pending on physical hardware. Run them on each intended 
 | Update and recovery | Install a tested release, interrupt a second one at documented checkpoints, then exercise the supported recovery path | The device returns to an approved, usable version. Record the active version and the state of test user data. |
 | Responsiveness and endurance | Measure cold boot, wake latency, input latency and idle drain across a documented workload | Results meet the thresholds established for that model. Record distributions, run duration and any crashes or unexpected resets. |
 
+## Release scenarios still pending
+
+| Scenario | Acceptance condition |
+| --- | --- |
+| First boot with no SIM, Wi-Fi or marketplace service | The user can complete local setup, change settings, access recovery and later connect. |
+| Calls and texts with limited service | On a carrier test setup, exercise incoming and outgoing calls, loss of coverage, interrupted calls and queued messages. Verify audio routing, call state and delivery without duplication. Test emergency routing only with the carrier's approved test facility. |
+| App lifecycle | From a developer test account, upload a signed test app. Install, update and remove it from the marketplace on a disposable user profile. Existing phone settings and unrelated app data survive each operation. |
+| App isolation and interrupted installs | An app with no permission cannot read contacts or replace system files. With a download interrupted, storage full or a package signed by a different key, the installed version stays usable. |
+| Production update and recovery | Exercise production-equivalent release and test roles, revoked or expired metadata, version rollback, low battery, loss of power and damaged storage on each supported model. Record the working version, restored user data and recovery time. |
+
 Each physical port needs its own result record and recovery procedure before a hardware support claim. The existing RestlessOS fold test concerns a different operating system.

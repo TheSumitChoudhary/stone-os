@@ -18,8 +18,29 @@ case "${STONE_QEMU_NETWORK:-on}" in
     off) set -- -nic none ;;
     *) echo "Expected STONE_QEMU_NETWORK=on or off" >&2; exit 2 ;;
 esac
+case "${STONE_QEMU_DISK_CACHE:-default}" in
+    default) ;;
+    writethrough) set -- -global virtio-blk-device.config-wce=off -global virtio-blk-device.write-cache=off "$@" ;;
+    *) echo "Expected STONE_QEMU_DISK_CACHE=default or writethrough" >&2; exit 2 ;;
+esac
+# Test profiles ask QEMU to report a single I/O failure on the disposable file.
+case "${STONE_QEMU_DISK_FAULT:-none}" in
+    none) backend="file=$disk_file" ;;
+    write|flush|readback)
+        state=""
+        case "$STONE_QEMU_DISK_FAULT" in
+            write) event=write_aio ;;
+            flush) event=flush_to_disk ;;
+            readback) event=read_aio
+                state=",file.set-state.0.event=write_aio,file.set-state.0.new_state=2,file.inject-error.0.state=2" ;;
+        esac
+        backend="file.driver=blkdebug,file.image.driver=file,file.image.filename=$disk_file"
+        backend="$backend,file.inject-error.0.event=$event,file.inject-error.0.errno=5,file.inject-error.0.once=on$state"
+        ;;
+    *) echo "Unknown disk error profile" >&2; exit 2 ;;
+esac
 exec qemu-system-aarch64 -nodefaults -display none -monitor none -serial stdio \
     -global virtio-mmio.force-legacy=false -machine virt,virtualization=off,secure=off -cpu "${STONE_QEMU_CPU:-cortex-a57}" -smp 1 -m "${STONE_QEMU_MEMORY:-128M}" \
-    -kernel "$kernel" -device "loader,file=$init_file" -drive "if=none,id=store,format=raw,readonly=$mode,file=$disk_file" \
+    -kernel "$kernel" -device "loader,file=$init_file" -drive "if=none,id=store,format=raw,readonly=$mode,rerror=report,werror=report,$backend" \
     -device virtio-blk-device,drive=store \
     "$@"

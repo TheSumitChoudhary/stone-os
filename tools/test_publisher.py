@@ -95,7 +95,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_stage_rejects_wrong_disk_geometry_and_format_without_writing(self):
         good = self.disk.read_bytes()
-        for contents in [b"", good[:15], good[:-1], good + b"!", bytes(4096)]:
+        for contents in [b"", good[:15], good[:-1], good + b"!", bytes(4096), good[:16] + b"?" + good[17:]]:
             with self.subTest(size=len(contents)):
                 self.disk.write_bytes(contents)
                 self.cli("stage", self.package, self.disk, ok=False)

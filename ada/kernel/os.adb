@@ -93,7 +93,7 @@ package body OS is
       if not Devices.Has_Disk or else not Devices.Read_Sector (0, Header) then
          return Error ("disk header read");
       end if;
-      if not Matches (Header, 0, Disk_Magic) then
+      if not Valid_Disk_Header (Header) then
          return Error ("unrecognized component disk");
       end if;
       for I in 2 .. 3 loop
@@ -138,19 +138,21 @@ package body OS is
             Line ("updates: rejected invalid package");
          elsif Number (Candidate, 32, 8) <= Version then
             Line ("updates: generation already active or older");
+         elsif not Devices.Supports_Flush then
+            return Error ("storage flush unavailable");
          else
             Active := 5 - Active;
             if not Devices.Write_Sector (Active, Candidate) then
                return Error ("component write");
             end if;
             if not Devices.Flush then
-               return Error ("component flush");
+               return Error ("component flush failed; check status before retrying");
             end if;
             if not Devices.Read_Sector (Active, Readback)
               or else Readback /= Candidate
               or else not Installed (Readback, Release_Key, Test_Key)
             then
-               return Error ("component readback");
+               return Error ("component readback failed; check status before retrying");
             end if;
             Selected := Readback;
             Version  := Number (Selected, 32, 8);
